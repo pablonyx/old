@@ -1,0 +1,5 @@
+packages:
+  - "frontend"   # Next.js package.json lives here
+  - "backend"    # optional, if you ever add a package.json for scripts or deps
+  - "packages/*" # Local packages including runner-core and keystone-cli
+  - "runner-v2"

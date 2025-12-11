@@ -1,0 +1,106 @@
+name: Cleanup ECS Tasks
+
+on:
+  schedule:
+    # Run every hour
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run (show what would be cleaned without doing it)'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      force_cleanup:
+        description: 'Force cleanup of tasks older than specified hours'
+        required: false
+        default: '2'
+        type: string
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-1
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install boto3
+
+      - name: Check vCPU usage
+        id: check_usage
+        run: |
+          echo "🔍 Checking current vCPU usage..."
+          python3 scripts/cleanup-ecs-vcpu.py \
+            --cluster keystone-cluster \
+            --region us-west-1 \
+            --dry-run
+
+          # Check if we need to cleanup
+          USAGE=$(python3 -c "
+          import boto3
+          ecs = boto3.client('ecs', region_name='us-west-1')
+          tasks = ecs.list_tasks(cluster='keystone-cluster', desiredStatus='RUNNING')
+          if not tasks.get('taskArns'):
+              print('0')
+          else:
+              details = ecs.describe_tasks(cluster='keystone-cluster', tasks=tasks['taskArns'])
+              total_cpu = sum(int(t.get('cpu', '0')) for t in details.get('tasks', []))
+              print(f'{total_cpu/1024:.1f}')
+          ")
+
+          echo "Total vCPUs in use: $USAGE"
+          echo "vcpu_usage=$USAGE" >> $GITHUB_OUTPUT
+
+      - name: Cleanup old tasks (scheduled)
+        if: github.event_name == 'schedule' && steps.check_usage.outputs.vcpu_usage >= '4'
+        run: |
+          echo "⚠️  High vCPU usage detected. Running cleanup..."
+          python3 scripts/cleanup-ecs-vcpu.py \
+            --cluster keystone-cluster \
+            --region us-west-1 \
+            --stop-old \
+            --stop-warm-pool \
+            --force \
+            --old-hours 2
+
+      - name: Cleanup old tasks (manual)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          DRY_RUN_FLAG=""
+          if [ "${{ github.event.inputs.dry_run }}" == "true" ]; then
+            DRY_RUN_FLAG="--dry-run"
+          fi
+
+          python3 scripts/cleanup-ecs-vcpu.py \
+            --cluster keystone-cluster \
+            --region us-west-1 \
+            --stop-old \
+            --stop-warm-pool \
+            --old-hours ${{ github.event.inputs.force_cleanup }} \
+            $DRY_RUN_FLAG
+
+      - name: Post-cleanup report
+        if: success()
+        run: |
+          echo "✅ Cleanup completed"
+          python3 scripts/cleanup-ecs-vcpu.py \
+            --cluster keystone-cluster \
+            --region us-west-1 \
+            --dry-run

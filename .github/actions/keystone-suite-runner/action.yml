@@ -1,0 +1,194 @@
+name: 'Keystone Suite Runner'
+description: 'Run Keystone test suites against your staging environment'
+author: 'Keystone'
+branding:
+  icon: 'check-circle'
+  color: 'green'
+
+inputs:
+  api_key:
+    description: 'Keystone API key'
+    required: true
+  suite_id:
+    description: 'Suite ID or slug to run'
+    required: true
+  base_url:
+    description: 'Base URL of your staging environment'
+    required: true
+  api_endpoint:
+    description: 'Keystone API endpoint'
+    default: 'https://api.keystone.dev'
+    required: false
+  wait_timeout:
+    description: 'Maximum time to wait for suite completion (seconds)'
+    default: '600'
+    required: false
+  environment_id:
+    description: 'Environment ID to use (optional)'
+    required: false
+
+outputs:
+  suite_run_id:
+    description: 'The ID of the suite run'
+    value: ${{ steps.trigger.outputs.suite_run_id }}
+  status:
+    description: 'Final status of the suite run (completed/failed)'
+    value: ${{ steps.wait.outputs.status }}
+  passed_tests:
+    description: 'Number of passed tests'
+    value: ${{ steps.wait.outputs.passed_tests }}
+  failed_tests:
+    description: 'Number of failed tests'
+    value: ${{ steps.wait.outputs.failed_tests }}
+  run_url:
+    description: 'URL to view the full test results'
+    value: ${{ steps.trigger.outputs.run_url }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Trigger Keystone Suite
+      id: trigger
+      shell: bash
+      run: |
+        echo "Triggering Keystone suite run..."
+
+        # Build request body
+        REQUEST_BODY="{
+          \"base_url\": \"${{ inputs.base_url }}\",
+          \"ci_run_id\": \"${{ github.run_id }}\",
+          \"branch\": \"${{ github.ref_name }}\",
+          \"commit\": \"${{ github.sha }}\"
+        }"
+
+        # Add environment_id if provided
+        if [ -n "${{ inputs.environment_id }}" ]; then
+          REQUEST_BODY=$(echo $REQUEST_BODY | jq '. + {"environment_id": ${{ inputs.environment_id }}}')
+        fi
+
+        # Trigger the suite run
+        RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+          "${{ inputs.api_endpoint }}/api/v1/suites/${{ inputs.suite_id }}/ci/trigger" \
+          -H "X-API-Key: ${{ inputs.api_key }}" \
+          -H "Content-Type: application/json" \
+          -d "$REQUEST_BODY")
+
+        # Extract status code and response body
+        HTTP_CODE=$(echo "$RESPONSE" | tail -n1)
+        RESPONSE_BODY=$(echo "$RESPONSE" | head -n-1)
+
+        # Check for errors
+        if [ "$HTTP_CODE" != "200" ]; then
+          echo "::error::Failed to trigger suite run. HTTP status: $HTTP_CODE"
+          echo "::error::Response: $RESPONSE_BODY"
+          exit 1
+        fi
+
+        # Parse response
+        SUITE_RUN_ID=$(echo $RESPONSE_BODY | jq -r '.suite_run_id')
+        SUITE_NAME=$(echo $RESPONSE_BODY | jq -r '.suite_name')
+        RUN_URL=$(echo $RESPONSE_BODY | jq -r '.run_url')
+        POLL_URL=$(echo $RESPONSE_BODY | jq -r '.poll_url')
+
+        # Save outputs
+        echo "suite_run_id=$SUITE_RUN_ID" >> $GITHUB_OUTPUT
+        echo "suite_name=$SUITE_NAME" >> $GITHUB_OUTPUT
+        echo "run_url=$RUN_URL" >> $GITHUB_OUTPUT
+        echo "poll_url=$POLL_URL" >> $GITHUB_OUTPUT
+
+        echo "✅ Suite '$SUITE_NAME' triggered successfully!"
+        echo "🔗 View run: $RUN_URL"
+        echo "📋 Suite run ID: $SUITE_RUN_ID"
+
+    - name: Wait for Suite Completion
+      id: wait
+      shell: bash
+      run: |
+        echo "Waiting for suite to complete..."
+
+        # Get saved values from previous step
+        SUITE_RUN_ID="${{ steps.trigger.outputs.suite_run_id }}"
+        POLL_URL="${{ steps.trigger.outputs.poll_url }}"
+        SUITE_NAME="${{ steps.trigger.outputs.suite_name }}"
+
+        # Calculate timeout
+        START_TIME=$(date +%s)
+        TIMEOUT=${{ inputs.wait_timeout }}
+
+        # Poll for completion
+        while true; do
+          # Check timeout
+          CURRENT_TIME=$(date +%s)
+          ELAPSED=$((CURRENT_TIME - START_TIME))
+
+          if [ $ELAPSED -gt $TIMEOUT ]; then
+            echo "::error::Timeout waiting for suite completion after ${TIMEOUT}s"
+            exit 1
+          fi
+
+          # Get status
+          STATUS_RESPONSE=$(curl -s -w "\n%{http_code}" -X GET \
+            "${{ inputs.api_endpoint }}/api/v1/suites/ci/$SUITE_RUN_ID/status" \
+            -H "X-API-Key: ${{ inputs.api_key }}")
+
+          HTTP_CODE=$(echo "$STATUS_RESPONSE" | tail -n1)
+          RESPONSE_BODY=$(echo "$STATUS_RESPONSE" | head -n-1)
+
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "::warning::Failed to get status. HTTP status: $HTTP_CODE"
+            sleep 5
+            continue
+          fi
+
+          # Parse status
+          STATUS=$(echo $RESPONSE_BODY | jq -r '.status')
+          TOTAL_TESTS=$(echo $RESPONSE_BODY | jq -r '.total_tests')
+          PASSED_TESTS=$(echo $RESPONSE_BODY | jq -r '.passed_tests')
+          FAILED_TESTS=$(echo $RESPONSE_BODY | jq -r '.failed_tests')
+          RUNNING_TESTS=$(echo $RESPONSE_BODY | jq -r '.running_tests')
+          QUEUED_TESTS=$(echo $RESPONSE_BODY | jq -r '.queued_tests')
+
+          # Show progress
+          echo "📊 Status: $STATUS | Total: $TOTAL_TESTS | ✅ Passed: $PASSED_TESTS | ❌ Failed: $FAILED_TESTS | 🏃 Running: $RUNNING_TESTS | ⏳ Queued: $QUEUED_TESTS"
+
+          # Check if complete
+          if [ "$STATUS" = "completed" ] || [ "$STATUS" = "failed" ] || [ "$STATUS" = "aborted" ]; then
+            echo ""
+            echo "Suite run completed with status: $STATUS"
+
+            # Save outputs
+            echo "status=$STATUS" >> $GITHUB_OUTPUT
+            echo "total_tests=$TOTAL_TESTS" >> $GITHUB_OUTPUT
+            echo "passed_tests=$PASSED_TESTS" >> $GITHUB_OUTPUT
+            echo "failed_tests=$FAILED_TESTS" >> $GITHUB_OUTPUT
+
+            # Print summary
+            echo ""
+            echo "📊 Test Summary for '$SUITE_NAME':"
+            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            echo "✅ Passed: $PASSED_TESTS"
+            echo "❌ Failed: $FAILED_TESTS"
+            echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            echo "🔗 View detailed results: ${{ steps.trigger.outputs.run_url }}"
+
+            # Exit with error if tests failed
+            if [ "$FAILED_TESTS" -gt 0 ]; then
+              echo ""
+              echo "::error::$FAILED_TESTS test(s) failed in suite '$SUITE_NAME'"
+
+              # Show failed test details
+              echo ""
+              echo "Failed tests:"
+              echo $RESPONSE_BODY | jq -r '.tests[] | select(.status == "failed") | "  ❌ \(.test_name): \(.error_message // "Test failed")"'
+
+              exit 1
+            else
+              echo ""
+              echo "✅ All tests passed!"
+              exit 0
+            fi
+          fi
+
+          # Wait before next poll
+          sleep 5
+        done

@@ -1,0 +1,176 @@
+MAPPING DEPLOYMENT FLOW GUIDE
+==============================
+Time Estimate: 1 hour
+
+FIND CI/CD CONFIGURATION
+------------------------
+# GitHub Actions
+cat .github/workflows/*.yml | grep -E "deploy|build|push"
+
+# Docker deployments
+find . -name "Dockerfile" -o -name "docker-compose*.yml"
+
+# Environment configs
+find . -name ".env*" | xargs grep -h "STAGE\|PROD\|ENV"
+
+# Build scripts
+grep -r "build\|deploy" package.json
+
+# Infrastructure as Code
+find . -name "*.tf" -o -name "*.yaml" -o -name "*.yml" | grep -v node_modules
+
+TYPICAL DEPLOYMENT PATH
+-----------------------
+1. TRIGGER:
+   - Push to branch → GitHub Action
+   - Manual trigger → Deploy button
+   - Schedule → Cron job
+   - Tag push → Release workflow
+
+2. BUILD:
+   - Install dependencies
+   - Run tests
+   - Compile/transpile code
+   - Bundle assets
+   - Docker build → Push to registry
+
+3. DEPLOY:
+   - ECS task update
+   - Kubernetes deployment
+   - Direct SSH rsync
+   - Serverless function update
+   - CDN invalidation
+
+4. VERIFY:
+   - Health checks
+   - Smoke tests
+   - Rollback triggers
+   - Alert monitoring
+
+KEY FILES TO CHECK
+------------------
+- package.json - Build/deploy scripts
+- Dockerfile - Production image setup
+- docker-compose.yml - Service orchestration
+- .github/workflows/ - CI/CD automation
+- terraform/ or infra/ - Infrastructure as code
+- k8s/ or kubernetes/ - K8s manifests
+- scripts/ or bin/ - Deploy scripts
+- Makefile - Common commands
+- .env.example - Environment variables
+- nginx.conf - Web server config
+
+ENVIRONMENT PROGRESSION
+-----------------------
+LOCAL → DEV → STAGING → PRODUCTION
+
+Local:
+- Branch: feature/*
+- URL: localhost:3000
+- DB: Local PostgreSQL
+- Services: Docker Compose
+
+Dev:
+- Branch: develop
+- URL: dev.example.com
+- DB: Dev RDS
+- Services: Shared dev cluster
+
+Staging:
+- Branch: staging or main
+- URL: staging.example.com
+- DB: Staging RDS (prod replica)
+- Services: Isolated staging cluster
+
+Production:
+- Branch: main + tag
+- URL: example.com
+- DB: Production RDS
+- Services: Production cluster
+
+DEPLOYMENT CHECKLIST ITEMS
+--------------------------
+Pre-Deploy:
+□ All tests passing
+□ Code review approved
+□ Security scan complete
+□ Performance benchmarks met
+□ Documentation updated
+□ Database migrations ready
+□ Feature flags configured
+□ Rollback plan documented
+
+Deploy:
+□ Backup database
+□ Put in maintenance mode (if needed)
+□ Run migrations
+□ Deploy backend
+□ Deploy frontend
+□ Clear caches
+□ Update CDN
+□ Verify health checks
+
+Post-Deploy:
+□ Smoke tests pass
+□ Monitor error rates
+□ Check performance metrics
+□ Verify critical paths
+□ Update status page
+□ Notify team
+□ Document issues
+□ Plan improvements
+
+COMMON DEPLOYMENT STRATEGIES
+----------------------------
+1. Blue-Green:
+   - Two identical environments
+   - Switch traffic after deploy
+   - Easy rollback
+
+2. Canary:
+   - Deploy to small % of users
+   - Monitor metrics
+   - Gradual rollout
+
+3. Rolling:
+   - Update instances one by one
+   - Zero downtime
+   - Slower but safer
+
+4. Feature Flags:
+   - Deploy code disabled
+   - Enable per user/group
+   - Separate deploy from release
+
+ROLLBACK PROCEDURES
+-------------------
+1. Automatic:
+   - Failed health checks
+   - Error rate spike
+   - Performance degradation
+
+2. Manual:
+   - User reports issues
+   - Data corruption detected
+   - External service incompatibility
+
+Rollback Commands:
+# ECS
+aws ecs update-service --force-new-deployment --task-definition <previous>
+
+# Kubernetes
+kubectl rollout undo deployment/app
+
+# Git revert
+git revert <commit> && git push
+
+# Database
+psql < backup.sql
+
+MONITORING DEPLOYMENT
+--------------------
+- GitHub Actions UI - Live logs
+- CloudWatch - AWS metrics
+- Datadog/NewRelic - APM
+- Sentry - Error tracking
+- Custom dashboards - Business metrics

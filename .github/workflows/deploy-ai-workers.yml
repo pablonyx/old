@@ -1,0 +1,130 @@
+name: Deploy AI Workers
+
+on:
+  workflow_dispatch:
+    inputs:
+      desired_count:
+        description: 'Number of AI workers to run'
+        required: false
+        default: '2'
+        type: choice
+        options:
+          - '1'
+          - '2'
+          - '3'
+          - '5'
+
+env:
+  AWS_REGION: us-west-1
+  ECR_REGISTRY: 157466816238.dkr.ecr.us-west-1.amazonaws.com
+
+jobs:
+  deploy-ai-workers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Create AI Worker Service
+        run: |
+          echo "🤖 Deploying AI Workers with scaling improvements"
+
+          # Register AI worker task definition
+          cat > /tmp/ai-worker-task-def.json << EOF
+          {
+            "family": "celery-ai-worker",
+            "taskRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+            "executionRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+            "networkMode": "awsvpc",
+            "requiresCompatibilities": ["FARGATE"],
+            "cpu": "2048",
+            "memory": "4096",
+            "containerDefinitions": [{
+              "name": "celery-ai-worker",
+              "image": "${{ env.ECR_REGISTRY }}/celery-worker:latest",
+              "essential": true,
+              "command": ["celery", "-A", "backend.app.tasks", "worker", "-Q", "ai,maintenance", "-l", "info", "-c", "1", "--max-tasks-per-child", "10"],
+              "environment": [
+                {"name": "S3_BUCKET", "value": "keystone-runs-dev"},
+                {"name": "PYTHONPATH", "value": "/app"},
+                {"name": "AWS_REGION", "value": "us-west-1"},
+                {"name": "ENV", "value": "production"},
+                {"name": "CONTAINER_MODE", "value": "ecs"},
+                {"name": "LOCAL_DEV", "value": "false"},
+                {"name": "ENABLE_METRICS", "value": "true"},
+                {"name": "CELERYD_CONCURRENCY", "value": "1"},
+                {"name": "BACKEND_URL", "value": "https://api.withkeystone.com"},
+                {"name": "SENTRY_DSN", "value": "${{ secrets.SENTRY_DSN }}"},
+                {"name": "ENVIRONMENT", "value": "production"},
+                {"name": "RELEASE_VERSION", "value": "${{ github.sha }}"},
+                {"name": "SENTRY_TRACES_SAMPLE_RATE", "value": "0.1"},
+                {"name": "SENTRY_PROFILES_SAMPLE_RATE", "value": "0.1"},
+                {"name": "RESEND_EMAIL_DOMAIN", "value": "mail.withkeystone.com"}
+              ],
+              "secrets": [
+                {"name": "DATABASE_URL", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/database-url"},
+                {"name": "REDIS_URL", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/redis-url"},
+                {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/openai-api-key"},
+                {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/anthropic-api-key"},
+                {"name": "SENDGRID_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/sendgrid-api-key"},
+                {"name": "RESEND_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/resend-api-key"}
+              ],
+              "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                  "awslogs-group": "/ecs/celery-ai-workers",
+                  "awslogs-region": "us-west-1",
+                  "awslogs-stream-prefix": "ai",
+                  "awslogs-create-group": "true"
+                }
+              },
+              "healthCheck": {
+                "command": ["CMD-SHELL", "celery -A backend.app.tasks inspect ping -d celery@\$HOSTNAME || exit 1"],
+                "interval": 30,
+                "timeout": 20,
+                "retries": 5,
+                "startPeriod": 120
+              }
+            }]
+          }
+          EOF
+
+          # Register task definition
+          aws ecs register-task-definition --cli-input-json file:///tmp/ai-worker-task-def.json
+
+          # Check if service exists
+          if aws ecs describe-services --cluster keystone-cluster --services celery-ai-worker --region ${{ env.AWS_REGION }} 2>/dev/null | grep -q "ACTIVE"; then
+            echo "📦 Updating existing AI worker service..."
+            aws ecs update-service \
+              --cluster keystone-cluster \
+              --service celery-ai-worker \
+              --task-definition celery-ai-worker \
+              --desired-count ${{ github.event.inputs.desired_count }} \
+              --force-new-deployment \
+              --region ${{ env.AWS_REGION }}
+          else
+            echo "🆕 Creating new AI worker service..."
+            aws ecs create-service \
+              --cluster keystone-cluster \
+              --service-name celery-ai-worker \
+              --task-definition celery-ai-worker \
+              --desired-count ${{ github.event.inputs.desired_count }} \
+              --launch-type FARGATE \
+              --network-configuration "awsvpcConfiguration={subnets=[subnet-0c244a738cc82d826],securityGroups=[sg-0ef1e80c90827cd68],assignPublicIp=DISABLED}" \
+              --region ${{ env.AWS_REGION }}
+          fi
+
+          echo "⏳ Waiting for AI workers to stabilize..."
+          aws ecs wait services-stable \
+            --cluster keystone-cluster \
+            --services celery-ai-worker \
+            --region ${{ env.AWS_REGION }}
+
+          echo "✅ AI workers deployed successfully!"
+          echo "📊 Desired count: ${{ github.event.inputs.desired_count }}"

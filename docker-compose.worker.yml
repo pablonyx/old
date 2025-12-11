@@ -1,0 +1,107 @@
+version: '3.8'
+
+services:
+  # Celery worker for warm pool management
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    container_name: keystone-celery-worker
+    environment:
+      # LocalStack ECS configuration
+      - CONTAINER_MODE=localstack
+      - LOCALSTACK_ENDPOINT=http://localstack:4566
+      - AWS_ACCESS_KEY_ID=test
+      - AWS_SECRET_ACCESS_KEY=test
+      - AWS_DEFAULT_REGION=us-east-1
+
+      # API configuration
+      - API_PUBLIC_HOST=host.docker.internal:8000
+      - BACKEND_URL=http://host.docker.internal:8000
+
+      # ECS configuration
+      - CLUSTER=keystone-cluster-local
+      - RUNNER_TASK_DEF=test-runner-local
+      - FARGATE_SUBNET=subnet-local
+      - FARGATE_SG=sg-local
+
+      # Warm pool configuration
+      - WARM_POOL_SIZE=3
+      - WARM_POOL_MAX_AGE=900  # 15 minutes for testing
+      - ENABLE_TASK_POOLING=true
+
+      # Skip AWS checks
+      - SKIP_VCPU_CHECK=true
+
+      # Redis
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379
+      - CELERY_RESULT_BACKEND=redis://redis:6379
+
+      # Database (if needed)
+      - DATABASE_URL=postgresql://keystone:localdev123@postgres:5432/keystone
+
+      # Logging
+      - LOG_LEVEL=INFO
+      - DEBUG=true
+
+      # Runner config
+      - RUNNER_API_KEY=local-dev-key
+      - RUNNER_VERSION=v2
+
+    command: celery -A app.worker worker --loglevel=info --concurrency=1
+    volumes:
+      - ./backend:/app
+      - /var/run/docker.sock:/var/run/docker.sock  # For LocalStack container management
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    networks:
+      - keystone-network
+    restart: unless-stopped
+
+  # Celery beat for scheduled tasks (optional)
+  celery-beat:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    container_name: keystone-celery-beat
+    environment:
+      # Same env vars as worker
+      - CONTAINER_MODE=localstack
+      - REDIS_URL=redis://redis:6379
+      - CELERY_BROKER_URL=redis://redis:6379
+      - CELERY_RESULT_BACKEND=redis://redis:6379
+      - DATABASE_URL=postgresql://keystone:localdev123@postgres:5432/keystone
+      - LOG_LEVEL=INFO
+    command: celery -A app.worker beat --loglevel=info
+    volumes:
+      - ./backend:/app
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - keystone-network
+    restart: unless-stopped
+
+  # Flower for Celery monitoring (optional but helpful)
+  flower:
+    image: mher/flower:latest
+    container_name: keystone-flower
+    ports:
+      - "5555:5555"
+    environment:
+      - CELERY_BROKER_URL=redis://redis:6379
+      - FLOWER_PORT=5555
+    depends_on:
+      - redis
+    networks:
+      - keystone-network
+    command: celery --broker=redis://redis:6379 flower
+
+networks:
+  keystone-network:
+    external: true
+    name: keystone-network

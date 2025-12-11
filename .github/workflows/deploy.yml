@@ -1,0 +1,834 @@
+name: Deploy to Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      component:
+        description: 'Component to deploy'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - api
+          - runners
+          - workers
+      runner_version:
+        description: 'Runner version to deploy (v1 or v2)'
+        required: false
+        default: 'v2'
+        type: choice
+        options:
+          - v1
+          - v2
+
+env:
+  AWS_REGION: us-west-1
+  ECR_REGISTRY: 157466816238.dkr.ecr.us-west-1.amazonaws.com
+  RUNNER_VERSION: ${{ github.event.inputs.runner_version || 'v2' }}  # Controls which runner version to deploy (v1 or v2)
+
+jobs:
+  # Detect what changed
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      runners: ${{ steps.filter.outputs.runners }}
+      workers: ${{ steps.filter.outputs.workers }}
+      shared: ${{ steps.filter.outputs.shared }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check for changes
+        uses: dorny/paths-filter@v2
+        id: filter
+        with:
+          filters: |
+            api:
+              - 'backend/**'
+              - '!backend/app/workers/**'
+              - '!backend/app/tasks/**'
+              - '!backend/Dockerfile.worker'
+            runners:
+              - 'runner/**'
+              - 'runner-v2/**'
+              - 'shared/steps/**'
+            workers:
+              - 'backend/app/workers/**'
+              - 'backend/app/tasks/**'
+              - 'backend/Dockerfile.worker'
+            shared:
+              - 'requirements.txt'
+              - 'pyproject.toml'
+              - 'poetry.lock'
+              - 'docker-compose*.yml'
+              - '.github/workflows/deploy.yml'
+
+  # Run tests only if relevant files changed
+  test:
+    needs: changes
+    runs-on: ubuntu-22.04
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      needs.changes.outputs.api == 'true' ||
+      needs.changes.outputs.runners == 'true' ||
+      needs.changes.outputs.workers == 'true' ||
+      needs.changes.outputs.shared == 'true'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+
+  # Deploy API to EC2
+  deploy-api:
+    needs: [changes, test]
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'api') || github.event.inputs.component == 'all') ||
+      github.event_name == 'push' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to ECR
+        run: |
+          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin ${{ env.ECR_REGISTRY }}
+
+      - name: Create ECR repository if not exists
+        run: |
+          aws ecr describe-repositories --repository-names keystone-api --region ${{ env.AWS_REGION }} || \
+          aws ecr create-repository --repository-name keystone-api --region ${{ env.AWS_REGION }}
+
+      - name: Build and push API image
+        run: |
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=false \
+            --no-cache \
+            -t ${{ env.ECR_REGISTRY }}/keystone-api:${{ github.sha }} \
+            -t ${{ env.ECR_REGISTRY }}/keystone-api:latest \
+            -f backend/Dockerfile \
+            --push .
+
+      - name: Deploy to EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST_PROD }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          echo "$SSH_KEY" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+
+          # Create deployment script
+          cat > /tmp/deploy_api.sh << 'EOF'
+          #!/bin/bash
+          set -e
+
+          echo "🚀 Starting API deployment..."
+
+          # Fix JSON formatting in .env file (remove single quotes if present)
+          cd /home/ec2-user/platform
+          echo "🔧 Ensuring correct JSON formatting in .env file..."
+          sed -i "s/ALLOWED_DOMAINS='\\[/ALLOWED_DOMAINS=\\[/g" .env.production
+          sed -i "s/ALLOWED_EMAILS='\\[/ALLOWED_EMAILS=\\[/g" .env.production
+          sed -i "s/\\]'/\\]/g" .env.production
+
+          # Fix quotes around URLs
+          echo "🔧 Removing quotes from URL environment variables..."
+          sed -i 's/WORKOS_REDIRECT_URI="\(.*\)"/WORKOS_REDIRECT_URI=\1/g' .env.production
+          sed -i 's/BACKEND_URL="\(.*\)"/BACKEND_URL=\1/g' .env.production
+          sed -i 's/FRONTEND_URL="\(.*\)"/FRONTEND_URL=\1/g' .env.production
+
+          # Clean up disk space before pulling
+          echo "🧹 Cleaning up disk space before deployment..."
+          docker system prune -af --volumes || true
+          docker image prune -af || true
+          sudo journalctl --vacuum-time=1d || true
+          sudo rm -rf /var/lib/docker/tmp/* || true
+          sudo rm -rf /tmp/* || true
+          df -h
+
+          # Pull latest image
+          aws ecr get-login-password --region us-west-1 | docker login --username AWS --password-stdin 157466816238.dkr.ecr.us-west-1.amazonaws.com
+          docker pull 157466816238.dkr.ecr.us-west-1.amazonaws.com/keystone-api:latest
+
+          # Run database migrations
+          echo "🔄 Running database migrations..."
+          docker run --rm \
+            --env-file /home/ec2-user/platform/.env.production \
+            157466816238.dkr.ecr.us-west-1.amazonaws.com/keystone-api:latest \
+            bash -c "cd /app/backend/app/db && alembic upgrade head"
+
+          # Stop old container
+          docker stop keystone-api || true
+          docker rm keystone-api || true
+
+          # Also stop any other API containers with different names
+          echo "🧹 Cleaning up any other API containers..."
+          docker ps -a | grep -E "(platform-api|keystone-api)" | grep -v caddy | awk '{print $1}' | xargs -r docker stop || true
+          docker ps -a | grep -E "(platform-api|keystone-api)" | grep -v caddy | awk '{print $1}' | xargs -r docker rm || true
+
+          # Start new container
+          docker run -d \
+            --name keystone-api \
+            --restart unless-stopped \
+            -p 8000:8000 \
+            --env-file /home/ec2-user/platform/.env.production \
+            -v /home/ec2-user/platform/logs:/app/logs \
+            157466816238.dkr.ecr.us-west-1.amazonaws.com/keystone-api:latest
+
+          # Connect to platform network for Caddy
+          docker network connect platform_default keystone-api || true
+
+          # Health check
+          echo "🏥 Waiting for health check..."
+          for i in {1..30}; do
+            if curl -f http://localhost:8000/health > /dev/null 2>&1; then
+              echo "✅ API is healthy!"
+              exit 0
+            fi
+            echo "Waiting... ($i/30)"
+            sleep 2
+          done
+
+          echo "❌ Health check failed!"
+          exit 1
+          EOF
+
+          # Deploy via SSH
+          scp -o StrictHostKeyChecking=no -i /tmp/deploy_key /tmp/deploy_api.sh ec2-user@$EC2_HOST:/tmp/
+          ssh -o StrictHostKeyChecking=no -i /tmp/deploy_key ec2-user@$EC2_HOST "bash /tmp/deploy_api.sh"
+
+          rm /tmp/deploy_key
+
+  # Deploy Studio Runners
+  deploy-runners:
+    needs: [changes, test]
+    runs-on: ubuntu-22.04
+    if: |
+      github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'runners') || github.event.inputs.component == 'all') ||
+      github.event_name == 'push' && (needs.changes.outputs.runners == 'true' || needs.changes.outputs.shared == 'true')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: linux/arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          install: true
+          platforms: linux/arm64
+
+      - name: Login to ECR
+        run: |
+          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin ${{ env.ECR_REGISTRY }}
+
+      - name: Create ECR repository if not exists
+        run: |
+          aws ecr describe-repositories --repository-names test-runner --region ${{ env.AWS_REGION }} || \
+          aws ecr create-repository --repository-name test-runner --region ${{ env.AWS_REGION }}
+
+      - name: Build and push Runner image
+        run: |
+          # Determine which Dockerfile to use based on RUNNER_VERSION
+          if [ "${{ env.RUNNER_VERSION }}" = "v2" ]; then
+            DOCKERFILE="runner-v2/Dockerfile"
+            echo "🚀 Building runner-v2"
+          else
+            DOCKERFILE="runner/Dockerfile"
+            echo "🚀 Building runner v1"
+          fi
+
+          # Create a new buildx builder to ensure clean state
+          docker buildx create --name runner-builder --use --platform linux/arm64
+
+          # Build specifically for ARM64 only
+          docker buildx build \
+            --platform linux/arm64 \
+            --provenance=false \
+            -t ${{ env.ECR_REGISTRY }}/test-runner:${{ github.sha }} \
+            -t ${{ env.ECR_REGISTRY }}/test-runner:latest \
+            -t ${{ env.ECR_REGISTRY }}/test-runner:${{ env.RUNNER_VERSION }} \
+            -f $DOCKERFILE \
+            --push .
+
+          # Clean up the builder
+          docker buildx rm runner-builder
+
+      - name: Update ECS task definition
+        run: |
+          # Register new task definition with new image
+          aws ecs register-task-definition \
+            --family test-runner \
+            --task-role-arn arn:aws:iam::157466816238:role/ecsTaskExecutionRole \
+            --execution-role-arn arn:aws:iam::157466816238:role/ecsTaskExecutionRole \
+            --network-mode awsvpc \
+            --requires-compatibilities FARGATE \
+            --cpu "2048" \
+            --memory "4096" \
+            --runtime-platform '{"cpuArchitecture":"ARM64","operatingSystemFamily":"LINUX"}' \
+            --container-definitions "[{
+              \"name\": \"runner\",
+              \"image\": \"${{ env.ECR_REGISTRY }}/test-runner:${{ github.sha }}\",
+              \"essential\": true,
+              \"portMappings\": [{
+                \"containerPort\": 9222,
+                \"protocol\": \"tcp\"
+              }],
+                              \"environment\": [
+                  {\"name\": \"S3_BUCKET\", \"value\": \"keystone-runs-prod\"},
+                  {\"name\": \"AWS_REGION\", \"value\": \"${{ env.AWS_REGION }}\"},
+                  {\"name\": \"AWS_ACCESS_KEY_ID\", \"value\": \"${{ secrets.AWS_ACCESS_KEY_ID }}\"},
+                  {\"name\": \"AWS_SECRET_ACCESS_KEY\", \"value\": \"${{ secrets.AWS_SECRET_ACCESS_KEY }}\"},
+                  {\"name\": \"RUNNER_API_KEY\", \"value\": \"${{ secrets.RUNNER_API_KEY }}\"},
+                  {\"name\": \"BACKEND_URL\", \"value\": \"https://api.withkeystone.com\"},
+                  {\"name\": \"SENTRY_DSN\", \"value\": \"${{ secrets.SENTRY_DSN }}\"},
+                  {\"name\": \"RUNNER_VERSION\", \"value\": \"${{ env.RUNNER_VERSION }}\"},
+                  {\"name\": \"NODE_ENV\", \"value\": \"production\"},
+                  {\"name\": \"RELEASE_VERSION\", \"value\": \"${{ github.sha }}\"}
+              ],
+              \"logConfiguration\": {
+                \"logDriver\": \"awslogs\",
+                \"options\": {
+                  \"awslogs-group\": \"/ecs/test-runner\",
+                  \"awslogs-region\": \"${{ env.AWS_REGION }}\",
+                  \"awslogs-stream-prefix\": \"ecs\"
+                }
+              }
+            }]" \
+            --region ${{ env.AWS_REGION }}
+
+      - name: Update RUNNER_TASK_DEF on EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST_PROD }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          # Get the latest task definition revision
+          LATEST_TASK_DEF=$(aws ecs list-task-definitions \
+            --family-prefix test-runner \
+            --status ACTIVE \
+            --sort DESC \
+            --max-results 1 \
+            --region ${{ env.AWS_REGION }} \
+            --query 'taskDefinitionArns[0]' \
+            --output text | awk -F'/' '{print $NF}')
+
+          echo "🔄 Updating RUNNER_TASK_DEF to: $LATEST_TASK_DEF"
+          echo "📦 Runner version deployed: ${{ env.RUNNER_VERSION }}"
+
+          # Update the environment variable on EC2
+          echo "$SSH_KEY" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+
+          ssh -o StrictHostKeyChecking=no -i /tmp/deploy_key ec2-user@$EC2_HOST << EOF
+            cd /home/ec2-user/platform
+
+            # Update Redis with new task definition (single source of truth)
+            docker exec keystone-api python3 -c "import redis; r = redis.Redis(host='keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com', port=6379, decode_responses=True); r.set('runner:active_task_def', '$LATEST_TASK_DEF'); print('✅ Updated Redis task definition to: $LATEST_TASK_DEF')"
+
+            # Force refresh warm pool with new task definition
+            curl -X POST http://localhost:8000/api/v1/worker/pool/refresh || echo "⚠️  Pool refresh failed - will retry on next health check"
+
+            echo "✅ Updated task definition in Redis and triggered pool refresh"
+          EOF
+
+          rm /tmp/deploy_key
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: |
+          pip install redis boto3
+
+      # Removed pool management - now handled by Pool Manager service
+
+  # Deploy Background Workers
+  deploy-workers:
+    needs: [changes, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to ECR
+        run: |
+          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin ${{ env.ECR_REGISTRY }}
+
+      - name: Create ECR repository if not exists
+        run: |
+          aws ecr describe-repositories --repository-names celery-worker --region ${{ env.AWS_REGION }} || \
+          aws ecr create-repository --repository-name celery-worker --region ${{ env.AWS_REGION }}
+
+      - name: Build and push Worker image
+        run: |
+          docker buildx build \
+            --platform linux/amd64,linux/arm64 \
+            --provenance=false \
+            -t ${{ env.ECR_REGISTRY }}/celery-worker:${{ github.sha }} \
+            -t ${{ env.ECR_REGISTRY }}/celery-worker:latest \
+            -f backend/Dockerfile.worker \
+            --push .
+
+      - name: Update Task Definitions
+        run: |
+          # Set variables for use in heredoc
+          IMAGE_URI="${{ env.ECR_REGISTRY }}/celery-worker:${{ github.sha }}"
+
+          # Register updated task definitions with proper configuration
+          for queue in runs suite_runs; do
+            FAMILY="celery-${queue//_/-}-worker"
+
+            cat > /tmp/${FAMILY}.json << EOF
+          {
+            "family": "${FAMILY}",
+            "taskRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+            "executionRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+            "networkMode": "awsvpc",
+            "requiresCompatibilities": ["FARGATE"],
+            "cpu": "2048",
+            "memory": "4096",
+            "containerDefinitions": [{
+              "name": "celery-worker",
+              "image": "${IMAGE_URI}",
+              "essential": true,
+              "command": ["celery", "-A", "backend.app.tasks", "worker", "-Q", "${queue},maintenance", "-l", "info", "-c", "2", "--max-tasks-per-child", "25"],
+              "environment": [
+                {"name": "S3_BUCKET", "value": "keystone-runs-prod"},
+                {"name": "PYTHONPATH", "value": "/app"},
+                {"name": "AWS_REGION", "value": "us-west-1"},
+                {"name": "AWS_ACCESS_KEY_ID", "value": "${{ secrets.AWS_ACCESS_KEY_ID }}"},
+                {"name": "AWS_SECRET_ACCESS_KEY", "value": "${{ secrets.AWS_SECRET_ACCESS_KEY }}"},
+                {"name": "ENV", "value": "production"},
+                {"name": "CONTAINER_MODE", "value": "ecs"},
+                {"name": "LOCAL_DEV", "value": "false"},
+                {"name": "CLUSTER", "value": "keystone-cluster"},
+                {"name": "FARGATE_SUBNET", "value": "subnet-0c244a738cc82d826"},
+                {"name": "FARGATE_SG", "value": "sg-0ef1e80c90827cd68"},
+                {"name": "BACKEND_URL", "value": "https://api.withkeystone.com"},
+                {"name": "SENTRY_DSN", "value": "${{ secrets.SENTRY_DSN }}"},
+                {"name": "ENVIRONMENT", "value": "production"},
+                {"name": "RELEASE_VERSION", "value": "${{ github.sha }}"},
+                {"name": "SENTRY_TRACES_SAMPLE_RATE", "value": "0.1"},
+                {"name": "SENTRY_PROFILES_SAMPLE_RATE", "value": "0.1"},
+                {"name": "RESEND_EMAIL_DOMAIN", "value": "mail.withkeystone.com"}
+              ],
+              "secrets": [
+                {"name": "DATABASE_URL", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/database-url"},
+                {"name": "REDIS_URL", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/redis-url"},
+                {"name": "OPENAI_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/openai-api-key"},
+                {"name": "ANTHROPIC_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/anthropic-api-key"},
+                {"name": "SENDGRID_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/sendgrid-api-key"},
+                {"name": "RESEND_API_KEY", "valueFrom": "arn:aws:secretsmanager:us-west-1:157466816238:secret:prod/keystone/resend-api-key"}
+              ],
+              "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                  "awslogs-group": "/ecs/celery-workers",
+                  "awslogs-region": "us-west-1",
+                  "awslogs-stream-prefix": "${queue}",
+                  "awslogs-create-group": "true"
+                }
+              },
+              "healthCheck": {
+                "command": ["CMD-SHELL", "celery -A backend.app.tasks inspect ping -d celery@\$HOSTNAME || exit 1"],
+                "interval": 30,
+                "timeout": 20,
+                "retries": 5,
+                "startPeriod": 120
+              }
+            }]
+          }
+          EOF
+
+            aws ecs register-task-definition --cli-input-json file:///tmp/${FAMILY}.json
+          done
+
+      - name: Pre-deployment Health Check and vCPU Management
+        run: |
+          # Check vCPU usage first
+          echo "🔍 Checking vCPU usage..."
+
+          # Get all running tasks
+          RUNNING_TASKS=$(aws ecs list-tasks \
+            --cluster keystone-cluster \
+            --desired-status RUNNING \
+            --region ${{ env.AWS_REGION }} \
+            --query 'taskArns' \
+            --output json)
+
+          if [ "$RUNNING_TASKS" != "[]" ] && [ "$RUNNING_TASKS" != "null" ]; then
+            # Count vCPUs in use
+            TASK_COUNT=$(echo "$RUNNING_TASKS" | jq 'length')
+            echo "Running tasks: $TASK_COUNT"
+
+            # Get task details to calculate vCPUs
+            TASK_DETAILS=$(aws ecs describe-tasks \
+              --cluster keystone-cluster \
+              --tasks $(echo "$RUNNING_TASKS" | jq -r '.[]') \
+              --region ${{ env.AWS_REGION }} \
+              --query 'tasks[*].cpu' \
+              --output json)
+
+            TOTAL_CPU_UNITS=$(echo "$TASK_DETAILS" | jq 'map(tonumber) | add')
+            TOTAL_VCPUS=$(echo "scale=2; $TOTAL_CPU_UNITS / 1024" | bc)
+            echo "Total vCPUs in use: $TOTAL_VCPUS"
+
+            # Check if we're close to the limit (default Fargate limit is 6 vCPUs)
+            if (( $(echo "$TOTAL_VCPUS >= 4" | bc -l) )); then
+              echo "⚠️  WARNING: High vCPU usage detected!"
+              echo "🧹 Attempting to clean up old tasks..."
+
+              # Find and stop old runner tasks
+              OLD_RUNNER_TASKS=$(aws ecs list-tasks \
+                --cluster keystone-cluster \
+                --family test-runner \
+                --desired-status RUNNING \
+                --region ${{ env.AWS_REGION }} \
+                --query 'taskArns' \
+                --output json | jq -r '.[]' || echo "")
+
+              if [ ! -z "$OLD_RUNNER_TASKS" ]; then
+                for TASK in $OLD_RUNNER_TASKS; do
+                  echo "Checking task: $TASK"
+                  TASK_STARTED=$(aws ecs describe-tasks \
+                    --cluster keystone-cluster \
+                    --tasks $TASK \
+                    --region ${{ env.AWS_REGION }} \
+                    --query 'tasks[0].startedAt' \
+                    --output text)
+
+                  # Calculate age in seconds
+                  CURRENT_TIME=$(date +%s)
+                  TASK_TIME=$(date -d "$TASK_STARTED" +%s 2>/dev/null || echo 0)
+                  AGE_SECONDS=$((CURRENT_TIME - TASK_TIME))
+
+                  # Stop if older than 2 hours
+                  if [ $AGE_SECONDS -gt 7200 ]; then
+                    echo "Stopping old runner task: $TASK"
+                    aws ecs stop-task \
+                      --cluster keystone-cluster \
+                      --task $TASK \
+                      --reason "Pre-deployment cleanup: Task older than 2 hours" \
+                      --region ${{ env.AWS_REGION }} || true
+                  fi
+                done
+              fi
+
+              # Brief pause after cleanup
+              sleep 10
+            fi
+          fi
+
+          # Check deployment status
+          for service in celery-runs-worker celery-suite-runs-worker; do
+            echo "Checking $service..."
+
+            # Get current state
+            STATE=$(aws ecs describe-services \
+              --cluster keystone-cluster \
+              --services $service \
+              --region ${{ env.AWS_REGION }} \
+              --query 'services[0].deployments[?status==`PRIMARY`].rolloutState' \
+              --output text 2>/dev/null || echo "NOT_FOUND")
+
+            if [ "$STATE" == "IN_PROGRESS" ]; then
+              echo "⚠️  WARNING: $service has deployment in progress"
+              echo "Waiting for stabilization..."
+
+              # Wait up to 5 minutes for current deployment
+              aws ecs wait services-stable \
+                --cluster keystone-cluster \
+                --services $service \
+                --region ${{ env.AWS_REGION }} \
+                --cli-read-timeout 300 || echo "Timed out waiting"
+            fi
+          done
+
+      - name: Update Worker services
+        run: |
+          # Pre-deployment vCPU cleanup specifically for workers
+          echo "🧹 Running aggressive vCPU cleanup before worker deployment..."
+
+          # Get current vCPU usage
+          RUNNING_TASKS=$(aws ecs list-tasks \
+            --cluster keystone-cluster \
+            --desired-status RUNNING \
+            --region ${{ env.AWS_REGION }} \
+            --query 'taskArns' \
+            --output json)
+
+          if [ "$RUNNING_TASKS" != "[]" ] && [ "$RUNNING_TASKS" != "null" ]; then
+            TASK_DETAILS=$(aws ecs describe-tasks \
+              --cluster keystone-cluster \
+              --tasks $(echo "$RUNNING_TASKS" | jq -r '.[]') \
+              --region ${{ env.AWS_REGION }} \
+              --output json)
+
+            TOTAL_CPU_UNITS=$(echo "$TASK_DETAILS" | jq '.tasks | map(.cpu | tonumber) | add // 0')
+            TOTAL_VCPUS=$(echo "scale=2; $TOTAL_CPU_UNITS / 1024" | bc)
+            echo "Pre-deployment vCPUs in use: $TOTAL_VCPUS"
+
+            # Show breakdown by task family
+            echo "vCPU breakdown by service:"
+            echo "$TASK_DETAILS" | jq -r '.tasks | group_by(.taskDefinitionArn | split("/") | last | split(":") | first) | map({family: .[0].taskDefinitionArn | split("/") | last | split(":") | first, count: length, vcpus: (map(.cpu | tonumber) | add / 1024)}) | .[] | "\(.family): \(.count) tasks, \(.vcpus) vCPUs"'
+
+            # Clean up if we're above 3 vCPUs (50% of typical limit)
+            if (( $(echo "$TOTAL_VCPUS >= 3" | bc -l) )); then
+              echo "⚠️  High vCPU usage detected. Cleaning up old tasks..."
+
+              # Find and stop ALL runner tasks older than 30 minutes
+              # Use bash date comparison instead of jq due to timestamp format issues
+              CURRENT_TIMESTAMP=$(date +%s)
+              OLD_TASKS=""
+
+              for task in $(echo "$TASK_DETAILS" | jq -r '.tasks[] | @base64'); do
+                TASK_JSON=$(echo "$task" | base64 -d)
+                TASK_ARN=$(echo "$TASK_JSON" | jq -r '.taskArn')
+                TASK_DEF=$(echo "$TASK_JSON" | jq -r '.taskDefinitionArn')
+                CREATED_AT=$(echo "$TASK_JSON" | jq -r '.createdAt')
+
+                # Check if it's a runner task
+                if [[ "$TASK_DEF" == *"test-runner"* ]]; then
+                  # Convert AWS timestamp to epoch (remove microseconds first)
+                  CLEAN_TIMESTAMP=$(echo "$CREATED_AT" | sed 's/\.[0-9]*+00:00$/Z/')
+                  TASK_TIMESTAMP=$(date -u -j -f "%Y-%m-%dT%H:%M:%SZ" "$CLEAN_TIMESTAMP" +%s 2>/dev/null || date -d "$CLEAN_TIMESTAMP" +%s 2>/dev/null)
+
+                  # Check if task is older than 30 minutes (1800 seconds)
+                  if [ -n "$TASK_TIMESTAMP" ]; then
+                    AGE=$((CURRENT_TIMESTAMP - TASK_TIMESTAMP))
+                    if [ $AGE -gt 1800 ]; then
+                      OLD_TASKS="${OLD_TASKS}${TASK_ARN}\n"
+                    fi
+                  fi
+                fi
+              done
+
+              if [ -n "$OLD_TASKS" ]; then
+                echo -e "$OLD_TASKS" | grep -v '^$' | while read -r task; do
+                  if [ -n "$task" ]; then
+                    echo "Stopping old runner task: $task"
+                    aws ecs stop-task \
+                      --cluster keystone-cluster \
+                      --task "$task" \
+                      --reason "Pre-deployment cleanup for worker services" \
+                      --region ${{ env.AWS_REGION }} || true
+                  fi
+                done
+
+                # Wait a bit for tasks to stop
+                echo "Waiting 30 seconds for tasks to terminate..."
+                sleep 30
+              fi
+
+              # Also clean up any warm pool tasks
+              WARM_POOL_TASKS=$(echo "$TASK_DETAILS" | jq -r '.tasks[] | select(.group == "warm-pool") | .taskArn')
+
+              if [ -n "$WARM_POOL_TASKS" ]; then
+                echo "Cleaning up warm pool tasks..."
+                echo "$WARM_POOL_TASKS" | while read -r task; do
+                  if [ -n "$task" ]; then
+                    echo "Stopping warm pool task: $task"
+                    aws ecs stop-task \
+                      --cluster keystone-cluster \
+                      --task "$task" \
+                      --reason "Pre-deployment cleanup for worker services" \
+                      --region ${{ env.AWS_REGION }} || true
+                  fi
+                done
+              fi
+            fi
+          fi
+
+          # Update services one at a time with rollback capability
+          for service in celery-runs-worker celery-suite-runs-worker; do
+            echo "📦 Updating $service..."
+
+            # Store current task def for rollback
+            CURRENT_TASK_DEF=$(aws ecs describe-services \
+              --cluster keystone-cluster \
+              --services $service \
+              --region ${{ env.AWS_REGION }} \
+              --query 'services[0].taskDefinition' \
+              --output text)
+
+            echo "Current task definition: $CURRENT_TASK_DEF"
+
+            # Update service (AWS will use the latest revision automatically)
+            aws ecs update-service \
+              --cluster keystone-cluster \
+              --service $service \
+              --task-definition ${service} \
+              --force-new-deployment \
+              --region ${{ env.AWS_REGION }}
+
+            echo "⏳ Waiting for $service to stabilize..."
+
+            # Add pre-stabilization vCPU check
+            echo "🔍 Checking vCPU usage during deployment..."
+            DEPLOY_VCPU_CHECK=$(aws ecs describe-tasks \
+              --cluster keystone-cluster \
+              --tasks $(aws ecs list-tasks --cluster keystone-cluster --desired-status RUNNING --query 'taskArns' --output json | jq -r '.[]' || echo "") \
+              --region ${{ env.AWS_REGION }} \
+              --query 'tasks[*].cpu' \
+              --output json 2>/dev/null || echo "[]")
+
+            if [ "$DEPLOY_VCPU_CHECK" != "[]" ]; then
+              DEPLOY_CPU_UNITS=$(echo "$DEPLOY_VCPU_CHECK" | jq 'map(tonumber) | add // 0')
+              DEPLOY_VCPUS=$(echo "scale=2; $DEPLOY_CPU_UNITS / 1024" | bc)
+              echo "Current vCPUs in use during deployment: $DEPLOY_VCPUS"
+            fi
+
+            # Wait with better timeout handling - increased to 15 minutes for workers
+            if ! timeout 900 aws ecs wait services-stable \
+              --cluster keystone-cluster \
+              --services $service \
+              --region ${{ env.AWS_REGION }}; then
+
+              echo "❌ Deployment failed for $service"
+
+              # Enhanced failure diagnostics
+              echo "📊 Deployment failure diagnostics:"
+
+              # Get task definition details
+              echo "Task definition CPU/Memory:"
+              aws ecs describe-task-definition \
+                --task-definition ${service} \
+                --region ${{ env.AWS_REGION }} \
+                --query 'taskDefinition.{cpu:cpu,memory:memory}' \
+                --output table
+
+              # Check for failed tasks
+              echo "Failed tasks in last 10 minutes:"
+              aws ecs list-tasks \
+                --cluster keystone-cluster \
+                --family ${service} \
+                --desired-status STOPPED \
+                --region ${{ env.AWS_REGION }} \
+                --query 'taskArns[0:5]' \
+                --output json | jq -r '.[]' | while read task; do
+                if [ -n "$task" ]; then
+                  aws ecs describe-tasks \
+                    --cluster keystone-cluster \
+                    --tasks "$task" \
+                    --region ${{ env.AWS_REGION }} \
+                    --query 'tasks[0].{stopCode:stopCode,stoppedReason:stoppedReason}' \
+                    --output table
+                fi
+              done
+
+              # Get failure details
+              echo "Recent events:"
+              aws ecs describe-services \
+                --cluster keystone-cluster \
+                --services $service \
+                --region ${{ env.AWS_REGION }} \
+                --query 'services[0].events[0:10]' \
+                --output table
+
+              # Rollback
+              echo "🔄 Rolling back to $CURRENT_TASK_DEF"
+              aws ecs update-service \
+                --cluster keystone-cluster \
+                --service $service \
+                --task-definition "$CURRENT_TASK_DEF" \
+                --region ${{ env.AWS_REGION }}
+
+              # Wait for rollback
+              echo "Waiting for rollback to complete..."
+              timeout 300 aws ecs wait services-stable \
+                --cluster keystone-cluster \
+                --services $service \
+                --region ${{ env.AWS_REGION }} || true
+
+              exit 1
+            fi
+
+            echo "✅ $service deployed successfully"
+
+            # Brief pause between services
+            sleep 10
+          done
+
+          echo "🎉 All worker services updated successfully!"
+
+      - name: Deploy Celery Beat
+        run: |
+          echo "🚀 Deploying Celery Beat scheduler..."
+          bash scripts/deploy-beat.sh || echo "⚠️  Beat deployment failed (non-critical)"
+
+      - name: Deploy AI Workers (if enabled)
+        if: github.event_name == 'workflow_dispatch' && github.event.inputs.component == 'all'
+        run: |
+          echo "🤖 Checking for AI worker deployment..."
+          # Deploy AI workers if the service doesn't exist
+          if ! aws ecs describe-services --cluster keystone-cluster --services celery-ai-worker --region ${{ env.AWS_REGION }} 2>/dev/null | grep -q "ACTIVE"; then
+            echo "Creating AI worker service..."
+            gh workflow run deploy-ai-workers.yml -f desired_count=1
+          fi
+
+  # Send notification
+  notify:
+    needs: [changes, deploy-api, deploy-runners, deploy-workers]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Send deployment status
+        run: |
+          echo "📊 Deployment Summary:"
+          echo "- API: ${{ needs.deploy-api.result || 'skipped' }}"
+          echo "- Runners (${{ env.RUNNER_VERSION }}): ${{ needs.deploy-runners.result || 'skipped' }}"
+          echo "- Workers: ${{ needs.deploy-workers.result || 'skipped' }}"
+
+          if [ "${{ contains(needs.*.result, 'failure') }}" == "true" ]; then
+            echo "❌ Some deployments failed!"
+            exit 1
+          else
+            echo "✅ All triggered deployments completed successfully!"
+          fi

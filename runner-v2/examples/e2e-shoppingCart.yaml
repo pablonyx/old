@@ -1,0 +1,268 @@
+# E2E Shopping Cart Golden Test
+#
+# This test demonstrates a complete shopping cart flow including:
+# - Product search
+# - Adding items to cart
+# - Cart management
+# - Checkout process
+# - Order confirmation
+#
+# Run with: ./test-runner.mjs examples/e2e-shoppingCart.yaml
+#
+# Required environment variables:
+# - BASE_URL: The e-commerce site URL (defaults to https://demo.opencart.com)
+
+# Navigate to the store
+- verb: GOTO
+  args:
+    url: "{{BASE_URL}}"
+    waitUntil: domcontentloaded
+
+# Verify homepage loaded
+- verb: PAGE_CHECK
+  args:
+    checks:
+      status: 200
+
+# Search for a product
+- verb: TYPE
+  args:
+    targetDescription: "Search input field"
+    text: "laptop"
+    clearFirst: true
+
+# Submit search
+- verb: CLICK
+  args:
+    targetDescription: "Search button"
+    waitForNavigation: true
+
+# Wait for search results
+- verb: WAIT
+  args:
+    for: element
+    targetDescription: "Search results container"
+    state: visible
+    timeout: 10000
+
+# Verify search results
+- verb: AI_ASSERTION
+  args:
+    assertion: "Search results for 'laptop' are displayed with multiple products visible"
+
+# Store first product info
+- verb: STORE
+  args:
+    variableName: PRODUCT_NAME
+    extractionMethod: javascript
+    javascriptCode: |
+      document.querySelector('.product-thumb h4 a, .product-name, [data-testid="product-name"]')?.textContent?.trim() || 'Unknown Product'
+    transformation: trim
+
+- verb: STORE
+  args:
+    variableName: PRODUCT_PRICE
+    extractionMethod: javascript
+    javascriptCode: |
+      document.querySelector('.product-thumb .price, .product-price, [data-testid="product-price"]')?.textContent?.trim() || '$0.00'
+    transformation: trim
+
+# Click on first product
+- verb: CLICK
+  args:
+    targetDescription: "First product in search results"
+    waitForNavigation: true
+
+# Wait for product page
+- verb: WAIT
+  args:
+    for: element
+    targetDescription: "Add to Cart button"
+    state: visible
+    timeout: 5000
+
+# Select quantity if available
+- verb: SELECT
+  args:
+    targetDescription: "Quantity dropdown or input"
+    selectionMethod: value
+    value: "2"
+    optional: true
+
+# Add to cart
+- verb: CLICK
+  args:
+    targetDescription: "Add to Cart button"
+
+# Wait for cart notification
+- verb: WAIT
+  args:
+    for: time
+    milliseconds: 2000
+
+# Go to cart
+- verb: CLICK
+  args:
+    targetDescription: "Shopping cart link or View Cart button"
+    waitForNavigation: true
+
+# Verify cart contents
+- verb: AI_ASSERTION
+  args:
+    assertion: "Shopping cart shows {{PRODUCT_NAME}} with quantity 2"
+
+# Store cart total
+- verb: STORE
+  args:
+    variableName: CART_TOTAL
+    extractionMethod: javascript
+    javascriptCode: |
+      document.querySelector('.total-amount, .cart-total, [data-testid="cart-total"]')?.textContent?.trim() || '$0.00'
+
+# Proceed to checkout
+- verb: CLICK
+  args:
+    targetDescription: "Checkout or Proceed to Checkout button"
+    waitForNavigation: true
+
+# Check if login required
+- verb: ELEMENT_CHECK
+  args:
+    targetDescription: "Guest checkout option"
+    checks:
+      visible: true
+    optional: true
+
+# Select guest checkout if available
+- verb: CLICK
+  args:
+    targetDescription: "Guest checkout radio button"
+    optional: true
+
+# Continue as guest
+- verb: CLICK
+  args:
+    targetDescription: "Continue button"
+    optional: true
+    waitForNavigation: true
+
+# Fill billing details
+- verb: TYPE
+  args:
+    targetDescription: "First name field"
+    text: "Test"
+    clearFirst: true
+
+- verb: TYPE
+  args:
+    targetDescription: "Last name field"
+    text: "User"
+    clearFirst: true
+
+- verb: TYPE
+  args:
+    targetDescription: "Email field"
+    text: "test@example.com"
+    clearFirst: true
+
+- verb: TYPE
+  args:
+    targetDescription: "Telephone or Phone field"
+    text: "555-1234"
+    clearFirst: true
+
+- verb: TYPE
+  args:
+    targetDescription: "Address 1 or Street address field"
+    text: "123 Test Street"
+    clearFirst: true
+
+- verb: TYPE
+  args:
+    targetDescription: "City field"
+    text: "Test City"
+    clearFirst: true
+
+- verb: TYPE
+  args:
+    targetDescription: "Post code or Zip code field"
+    text: "90210"
+    clearFirst: true
+
+# Select country if needed
+- verb: SELECT
+  args:
+    targetDescription: "Country dropdown"
+    selectionMethod: text
+    value: "United States"
+    optional: true
+
+# Select state/region
+- verb: SELECT
+  args:
+    targetDescription: "State or Region dropdown"
+    selectionMethod: text
+    value: "California"
+    optional: true
+
+# Continue to delivery/payment
+- verb: CLICK
+  args:
+    targetDescription: "Continue button"
+    waitForNavigation: true
+
+# Accept terms if required
+- verb: CLICK
+  args:
+    targetDescription: "Terms and conditions checkbox"
+    optional: true
+
+# Select payment method if options available
+- verb: CLICK
+  args:
+    targetDescription: "Cash on Delivery or Test payment option"
+    optional: true
+
+# Confirm order
+- verb: CLICK
+  args:
+    targetDescription: "Confirm Order or Place Order button"
+    waitForNavigation: true
+
+# Wait for confirmation
+- verb: WAIT
+  args:
+    for: url
+    urlPattern: ".*(success|confirmation|thank).*"
+    timeout: 15000
+
+# Store order number if available
+- verb: STORE
+  args:
+    variableName: ORDER_NUMBER
+    extractionMethod: javascript
+    javascriptCode: |
+      document.body.textContent?.match(/order\s*#?\s*(\d+)/i)?.[1] || 'N/A'
+    optional: true
+
+# Verify order confirmation
+- verb: AI_ASSERTION
+  args:
+    assertion: "Order confirmation page is displayed with success message"
+
+# Test self-healing (demonstrate RETRY_STEP)
+- verb: CLICK
+  args:
+    targetDescription: "Non-existent download invoice button"
+    timeout: 2000
+    optional: true
+
+# Retry the failed step if it failed
+- verb: RETRY_STEP
+  args: {}
+  optional: true
+
+# Final assertion
+- verb: AI_ASSERTION
+  args:
+    assertion: "The complete shopping cart flow from search to order confirmation has been successfully completed"

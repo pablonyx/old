@@ -1,0 +1,130 @@
+name: Manage ECS vCPU Limits
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: 'Action to perform'
+        required: true
+        type: choice
+        options:
+          - check-usage
+          - cleanup-tasks
+          - request-increase
+
+  schedule:
+    # Run every hour to check usage
+    - cron: '0 * * * *'
+
+jobs:
+  manage-vcpu:
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION || 'us-west-1' }}
+
+      - name: Check current vCPU usage
+        id: check-usage
+        run: |
+          echo "=== ECS vCPU Usage Report ==="
+
+          # Get current running tasks
+          CLUSTER="${{ secrets.ECS_CLUSTER || 'keystone-cluster' }}"
+
+          # List all running tasks
+          TASKS=$(aws ecs list-tasks --cluster $CLUSTER --desired-status RUNNING --query 'taskArns' --output json)
+          echo "Running tasks: $TASKS"
+
+          # Get task details to calculate vCPU usage
+          if [ "$TASKS" != "[]" ]; then
+            TASK_DETAILS=$(aws ecs describe-tasks --cluster $CLUSTER --tasks $(echo $TASKS | jq -r '.[]') --query 'tasks[*].[taskArn,cpu,memory,lastStatus,startedAt]' --output json)
+
+            # Calculate total vCPUs
+            TOTAL_VCPUS=$(echo $TASK_DETAILS | jq -r '.[] | .[1]' | awk '{s+=$1/1024} END {print s}')
+            echo "Total vCPUs in use: $TOTAL_VCPUS"
+
+            # Show task breakdown
+            echo -e "\nTask Breakdown:"
+            echo "$TASK_DETAILS" | jq -r '.[] | "- Task: \(.[0] | split("/") | .[-1]) | vCPUs: \(.[1]/1024) | Memory: \(.[2])MB | Status: \(.[3]) | Started: \(.[4])"'
+          else
+            echo "No running tasks found"
+            TOTAL_VCPUS=0
+          fi
+
+          # Get service limits
+          echo -e "\n=== Service Quotas ==="
+          VCPU_QUOTA=$(aws service-quotas get-service-quota --service-code fargate --quota-code L-3032A538 --query 'Quota.Value' --output text 2>/dev/null || echo "Unable to retrieve")
+          echo "Fargate On-Demand vCPU quota: $VCPU_QUOTA"
+
+          # Check if we're close to the limit
+          if [ "$VCPU_QUOTA" != "Unable to retrieve" ]; then
+            USAGE_PERCENT=$(echo "scale=2; $TOTAL_VCPUS / $VCPU_QUOTA * 100" | bc)
+            echo "Usage: ${USAGE_PERCENT}%"
+
+            if (( $(echo "$USAGE_PERCENT > 80" | bc -l) )); then
+              echo "::warning::vCPU usage is above 80% of quota!"
+            fi
+          fi
+
+      - name: Cleanup stale tasks
+        if: github.event.inputs.action == 'cleanup-tasks' || github.event_name == 'schedule'
+        run: |
+          echo "=== Cleaning up stale tasks ==="
+
+          CLUSTER="${{ secrets.ECS_CLUSTER || 'keystone-cluster' }}"
+
+          # List all tasks (both running and stopped)
+          ALL_TASKS=$(aws ecs list-tasks --cluster $CLUSTER --query 'taskArns' --output json)
+
+          if [ "$ALL_TASKS" != "[]" ]; then
+            # Get task details
+            TASK_DETAILS=$(aws ecs describe-tasks --cluster $CLUSTER --tasks $(echo $ALL_TASKS | jq -r '.[]') --query 'tasks[*].[taskArn,lastStatus,stoppedReason,startedAt,stoppingAt]' --output json)
+
+            # Find tasks that have been running for more than 2 hours (warm pool tasks that might be stuck)
+            CURRENT_TIME=$(date +%s)
+            TWO_HOURS_AGO=$((CURRENT_TIME - 7200))
+
+            echo "$TASK_DETAILS" | jq -r '.[] | select(.[1] == "RUNNING") | select(.[3] != null) | select((.[3] | sub("\\.[0-9]+Z$"; "Z") | fromdate) < '$TWO_HOURS_AGO') | .[0]' | while read TASK_ARN; do
+              if [ ! -z "$TASK_ARN" ]; then
+                echo "Stopping stale task: $TASK_ARN"
+                aws ecs stop-task --cluster $CLUSTER --task $TASK_ARN --reason "Cleanup: Task running for more than 2 hours"
+              fi
+            done
+          fi
+
+      - name: Request quota increase
+        if: github.event.inputs.action == 'request-increase'
+        run: |
+          echo "=== Requesting vCPU Quota Increase ==="
+
+          # Get current quota
+          CURRENT_QUOTA=$(aws service-quotas get-service-quota --service-code fargate --quota-code L-3032A538 --query 'Quota.Value' --output text)
+          echo "Current quota: $CURRENT_QUOTA vCPUs"
+
+          # Calculate new quota (increase by 50%)
+          NEW_QUOTA=$(echo "$CURRENT_QUOTA * 1.5" | bc | cut -d'.' -f1)
+          echo "Requesting new quota: $NEW_QUOTA vCPUs"
+
+          # Request the increase
+          REQUEST_ID=$(aws service-quotas request-service-quota-increase \
+            --service-code fargate \
+            --quota-code L-3032A538 \
+            --desired-value $NEW_QUOTA \
+            --query 'RequestedQuota.Id' \
+            --output text)
+
+          echo "Quota increase request submitted: $REQUEST_ID"
+          echo "You can check the status at: https://console.aws.amazon.com/servicequotas/home/requests/$REQUEST_ID"
+
+      - name: Send notification
+        if: failure() || (github.event_name == 'schedule' && steps.check-usage.outputs.usage_percent > 80)
+        run: |
+          echo "::error::vCPU limit issue detected! Check the logs for details."

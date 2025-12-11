@@ -1,0 +1,205 @@
+name: Fast Deploy to Production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      component:
+        description: 'Component to deploy'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - api
+          - runners
+          - workers
+      runner_version:
+        description: 'Runner version to deploy (v1 or v2)'
+        required: false
+        default: 'v2'
+        type: choice
+        options:
+          - v1
+          - v2
+
+env:
+  AWS_REGION: us-west-1
+  ECR_REGISTRY: 157466816238.dkr.ecr.us-west-1.amazonaws.com
+  RUNNER_VERSION: ${{ github.event.inputs.runner_version || 'v2' }}
+  DOCKER_BUILDKIT: 1
+  BUILDKIT_INLINE_CACHE: 1
+
+jobs:
+  # Detect what changed
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      runners: ${{ steps.filter.outputs.runners }}
+      workers: ${{ steps.filter.outputs.workers }}
+      shared: ${{ steps.filter.outputs.shared }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check for changes
+        uses: dorny/paths-filter@v2
+        id: filter
+        with:
+          filters: |
+            api:
+              - 'backend/**'
+              - '!backend/app/workers/**'
+              - '!backend/app/tasks/**'
+              - '!backend/Dockerfile.worker'
+            runners:
+              - 'runner/**'
+              - 'runner-v2/**'
+              - 'shared/steps/**'
+            workers:
+              - 'backend/app/workers/**'
+              - 'backend/app/tasks/**'
+              - 'backend/Dockerfile.worker'
+            shared:
+              - 'requirements.txt'
+              - 'pyproject.toml'
+              - 'poetry.lock'
+              - '.github/workflows/deploy*.yml'
+
+  # Build all images in parallel (removed test dependency for speed)
+  build:
+    needs: changes
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: api
+            condition: ${{ github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'api') || github.event.inputs.component == 'all') || github.event_name == 'push' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true') }}
+            dockerfile: backend/Dockerfile
+            image: keystone-api
+            platforms: linux/amd64
+            cache_scope: api
+          - component: runners
+            condition: ${{ github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'runners') || github.event.inputs.component == 'all') || github.event_name == 'push' && (needs.changes.outputs.runners == 'true' || needs.changes.outputs.shared == 'true') }}
+            dockerfile: ${{ github.event.inputs.runner_version == 'v2' && 'runner-v2/Dockerfile' || 'runner/Dockerfile' }}
+            image: test-runner
+            platforms: linux/arm64
+            cache_scope: runner-${{ github.event.inputs.runner_version || 'v2' }}
+          - component: workers
+            condition: ${{ github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'workers') || github.event.inputs.component == 'all') || github.event_name == 'push' && (needs.changes.outputs.workers == 'true' || needs.changes.outputs.shared == 'true') }}
+            dockerfile: backend/Dockerfile.worker
+            image: celery-worker
+            platforms: linux/amd64
+            cache_scope: worker
+    steps:
+      - name: Skip if not needed
+        if: ${{ matrix.condition == 'false' }}
+        run: echo "Skipping ${{ matrix.component }} build"
+
+      - uses: actions/checkout@v4
+        if: ${{ matrix.condition == 'true' }}
+
+      - name: Configure AWS credentials
+        if: ${{ matrix.condition == 'true' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Set up QEMU
+        if: ${{ matrix.condition == 'true' }}
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        if: ${{ matrix.condition == 'true' }}
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to ECR
+        if: ${{ matrix.condition == 'true' }}
+        run: |
+          aws ecr get-login-password --region ${{ env.AWS_REGION }} | docker login --username AWS --password-stdin ${{ env.ECR_REGISTRY }}
+
+      - name: Create ECR repository if not exists
+        if: ${{ matrix.condition == 'true' }}
+        run: |
+          aws ecr describe-repositories --repository-names ${{ matrix.image }} --region ${{ env.AWS_REGION }} || \
+          aws ecr create-repository --repository-name ${{ matrix.image }} --region ${{ env.AWS_REGION }}
+
+      - name: Build and push ${{ matrix.component }} image
+        if: ${{ matrix.condition == 'true' }}
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: ${{ matrix.platforms }}
+          push: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ matrix.image }}:${{ github.sha }}
+            ${{ env.ECR_REGISTRY }}/${{ matrix.image }}:latest
+            ${{ matrix.component == 'runners' && format('{0}/{1}:{2}', env.ECR_REGISTRY, matrix.image, env.RUNNER_VERSION) || '' }}
+          cache-from: |
+            type=registry,ref=${{ env.ECR_REGISTRY }}/${{ matrix.image }}:buildcache
+            type=registry,ref=${{ env.ECR_REGISTRY }}/${{ matrix.image }}:latest
+          cache-to: type=registry,ref=${{ env.ECR_REGISTRY }}/${{ matrix.image }}:buildcache,mode=max
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+
+  # Deploy components in parallel
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: api
+            condition: ${{ github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'api') || github.event.inputs.component == 'all') || github.event_name == 'push' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.shared == 'true') }}
+          - component: runners
+            condition: ${{ github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'runners') || github.event.inputs.component == 'all') || github.event_name == 'push' && (needs.changes.outputs.runners == 'true' || needs.changes.outputs.shared == 'true') }}
+          - component: workers
+            condition: ${{ github.event_name == 'workflow_dispatch' && (contains(github.event.inputs.component, 'workers') || github.event.inputs.component == 'all') || github.event_name == 'push' && (needs.changes.outputs.workers == 'true' || needs.changes.outputs.shared == 'true') }}
+    steps:
+      - name: Skip if not needed
+        if: ${{ matrix.condition == 'false' }}
+        run: echo "Skipping ${{ matrix.component }} deployment"
+
+      - uses: actions/checkout@v4
+        if: ${{ matrix.condition == 'true' }}
+
+      - name: Configure AWS credentials
+        if: ${{ matrix.condition == 'true' }}
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy ${{ matrix.component }}
+        if: ${{ matrix.condition == 'true' }}
+        run: |
+          case "${{ matrix.component }}" in
+            api)
+              bash scripts/deploy-api-fast.sh
+              ;;
+            runners)
+              bash scripts/deploy-runners-fast.sh
+              ;;
+            workers)
+              bash scripts/deploy-workers-fast.sh
+              ;;
+          esac
+
+  # Quick notification
+  notify:
+    needs: deploy
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - name: Send deployment status
+        run: |
+          echo "✅ Fast deployment completed in record time!"

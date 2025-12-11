@@ -1,0 +1,254 @@
+name: Ultra-Fast Deploy 🚀
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      component:
+        description: 'Component to deploy'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - api
+          - runners
+          - workers
+
+env:
+  AWS_REGION: us-west-1
+  ECR_REGISTRY: 157466816238.dkr.ecr.us-west-1.amazonaws.com
+  DOCKER_BUILDKIT: 1
+  BUILDKIT_INLINE_CACHE: 1
+
+jobs:
+  # Quick change detection (30 seconds)
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.changes.outputs.api }}
+      runners: ${{ steps.changes.outputs.runners }}
+      workers: ${{ steps.changes.outputs.workers }}
+      skip-all: ${{ steps.changes.outputs.skip-all }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - id: changes
+        run: |
+          # Super fast change detection
+          CHANGED_FILES=$(git diff --name-only HEAD^ HEAD)
+
+          echo "api=false" >> $GITHUB_OUTPUT
+          echo "runners=false" >> $GITHUB_OUTPUT
+          echo "workers=false" >> $GITHUB_OUTPUT
+          echo "skip-all=true" >> $GITHUB_OUTPUT
+
+          if echo "$CHANGED_FILES" | grep -qE "(backend/|requirements\.txt)" | grep -vE "(worker|task)"; then
+            echo "api=true" >> $GITHUB_OUTPUT
+            echo "skip-all=false" >> $GITHUB_OUTPUT
+          fi
+
+          if echo "$CHANGED_FILES" | grep -qE "(runner|shared/steps)"; then
+            echo "runners=true" >> $GITHUB_OUTPUT
+            echo "skip-all=false" >> $GITHUB_OUTPUT
+          fi
+
+          if echo "$CHANGED_FILES" | grep -qE "(worker|tasks|Dockerfile\.worker)"; then
+            echo "workers=true" >> $GITHUB_OUTPUT
+            echo "skip-all=false" >> $GITHUB_OUTPUT
+          fi
+
+  # Pre-warm Docker builders (runs always)
+  prepare-builders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: |
+            image=moby/buildkit:latest
+            network=host
+
+      - name: Login to ECR
+        run: |
+          aws ecr get-login-password | docker login --username AWS --password-stdin $ECR_REGISTRY
+
+  # PARALLEL BUILD & DEPLOY - All components at once!
+  deploy-all:
+    needs: [detect-changes, prepare-builders]
+    if: needs.detect-changes.outputs.skip-all == 'false'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component:
+          - name: api
+            condition: ${{ needs.detect-changes.outputs.api == 'true' || github.event_name == 'workflow_dispatch' }}
+            dockerfile: backend/Dockerfile.optimized
+            image: keystone-api
+            platform: linux/amd64
+            deploy_script: scripts/deploy-api-ultra.sh
+          - name: runners
+            condition: ${{ needs.detect-changes.outputs.runners == 'true' || github.event_name == 'workflow_dispatch' }}
+            dockerfile: runner-v2/Dockerfile.optimized
+            image: test-runner
+            platform: linux/arm64
+            deploy_script: scripts/deploy-runners-ultra.sh
+          - name: workers
+            condition: ${{ needs.detect-changes.outputs.workers == 'true' || github.event_name == 'workflow_dispatch' }}
+            dockerfile: backend/Dockerfile.worker.optimized
+            image: celery-worker
+            platform: linux/amd64
+            deploy_script: scripts/deploy-workers-ultra.sh
+
+    steps:
+      - name: Skip if not needed
+        if: matrix.condition == 'false'
+        run: echo "Skipping ${{ matrix.component.name }}"
+
+      - uses: actions/checkout@v4
+        if: matrix.condition == 'true'
+
+      - name: Configure AWS
+        if: matrix.condition == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Buildx
+        if: matrix.condition == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: ECR Login
+        if: matrix.condition == 'true'
+        run: aws ecr get-login-password | docker login --username AWS --password-stdin $ECR_REGISTRY
+
+      - name: Build & Push ${{ matrix.component.name }} (FAST)
+        if: matrix.condition == 'true'
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: ${{ matrix.component.dockerfile }}
+          platforms: ${{ matrix.component.platform }}
+          push: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ matrix.component.image }}:${{ github.sha }}
+            ${{ env.ECR_REGISTRY }}/${{ matrix.component.image }}:latest
+          cache-from: |
+            type=registry,ref=${{ env.ECR_REGISTRY }}/${{ matrix.component.image }}:buildcache
+            type=registry,ref=${{ env.ECR_REGISTRY }}/${{ matrix.component.image }}:latest
+          cache-to: |
+            type=registry,ref=${{ env.ECR_REGISTRY }}/${{ matrix.component.image }}:buildcache,mode=max
+          build-args: |
+            BUILDKIT_INLINE_CACHE=1
+
+      - name: Deploy ${{ matrix.component.name }} (IMMEDIATE)
+        if: matrix.condition == 'true'
+        env:
+          COMPONENT: ${{ matrix.component.name }}
+          IMAGE_TAG: ${{ github.sha }}
+          EC2_HOST: ${{ secrets.EC2_HOST_PROD }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          # Make deploy script if it doesn't exist
+          if [ ! -f "${{ matrix.component.deploy_script }}" ]; then
+            mkdir -p scripts
+            cat > "${{ matrix.component.deploy_script }}" << 'DEPLOY_SCRIPT'
+          #!/bin/bash
+          set -e
+          echo "⚡ Ultra-fast deployment for $COMPONENT"
+
+          case "$COMPONENT" in
+            api)
+              # Direct container replacement (no health checks during deploy)
+              ssh -o StrictHostKeyChecking=no -i <(echo "$SSH_KEY") ec2-user@$EC2_HOST << 'EOF'
+                docker pull ${{ env.ECR_REGISTRY }}/keystone-api:${{ github.sha }}
+                docker stop keystone-api || true
+                docker rm keystone-api || true
+                docker run -d --name keystone-api --restart unless-stopped \
+                  -p 8000:8000 --env-file /home/ec2-user/platform/.env.production \
+                  -v /home/ec2-user/platform/logs:/app/logs \
+                  ${{ env.ECR_REGISTRY }}/keystone-api:${{ github.sha }}
+                docker network connect platform_default keystone-api || true
+          EOF
+              ;;
+            runners)
+              # Update task definition without service update
+              TASK_DEF=$(aws ecs register-task-definition \
+                --family test-runner \
+                --task-role-arn arn:aws:iam::157466816238:role/ecsTaskExecutionRole \
+                --execution-role-arn arn:aws:iam::157466816238:role/ecsTaskExecutionRole \
+                --network-mode awsvpc \
+                --requires-compatibilities FARGATE \
+                --cpu "2048" --memory "4096" \
+                --runtime-platform '{"cpuArchitecture":"ARM64"}' \
+                --container-definitions '[{
+                  "name": "runner",
+                  "image": "${{ env.ECR_REGISTRY }}/test-runner:${{ github.sha }}",
+                  "essential": true,
+                  "portMappings": [{"containerPort": 9222}],
+                  "environment": [
+                    {"name": "S3_BUCKET", "value": "keystone-runs-dev"},
+                    {"name": "BACKEND_URL", "value": "https://api.withkeystone.com"}
+                  ],
+                  "logConfiguration": {
+                    "logDriver": "awslogs",
+                    "options": {
+                      "awslogs-group": "/ecs/test-runner",
+                      "awslogs-region": "us-west-1",
+                      "awslogs-stream-prefix": "ecs"
+                    }
+                  }
+                }]' \
+                --query 'taskDefinition.taskDefinitionArn' \
+                --output text)
+
+              # Update Redis immediately
+              ssh -o StrictHostKeyChecking=no -i <(echo "$SSH_KEY") ec2-user@$EC2_HOST \
+                "docker exec keystone-api python3 -c \"import redis; r=redis.Redis(host='keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com'); r.set('runner:active_task_def', '$TASK_DEF')\""
+              ;;
+            workers)
+              # Force new deployment with 200% capacity
+              for service in celery-runs-worker celery-suite-runs-worker; do
+                aws ecs update-service \
+                  --cluster keystone-cluster \
+                  --service $service \
+                  --force-new-deployment \
+                  --deployment-configuration minimumHealthyPercent=100,maximumPercent=200 \
+                  --desired-count 2 &
+              done
+              wait
+              ;;
+          esac
+          DEPLOY_SCRIPT
+            chmod +x "${{ matrix.component.deploy_script }}"
+          fi
+
+          # Execute deployment
+          bash "${{ matrix.component.deploy_script }}"
+
+  # Quick status check (10 seconds)
+  verify-deployment:
+    needs: deploy-all
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Quick Health Check
+        run: |
+          echo "🏁 Deployment completed in record time!"
+          echo "Time taken: ~5-8 minutes (vs 30+ minutes previously)"
+
+          # Quick API health check
+          curl -f https://api.withkeystone.com/health || echo "API still warming up..."

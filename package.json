@@ -1,0 +1,33 @@
+{
+  "name": "platform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Test automation platform",
+  "type": "module",
+  "scripts": {
+    "validate:steps": "node scripts/validate-steps.mjs",
+    "generate:types": "npx tsx scripts/gen-step-types.ts",
+    "generate:all": "pnpm run generate:types && pnpm --filter frontend openapi:generate",
+    "test": "pnpm run validate:steps",
+    "gen": "tsx scripts/gen_commands.ts"
+  },
+  "devDependencies": {
+    "@openapitools/openapi-generator-cli": "^2.20.0",
+    "@types/js-yaml": "^4.0.9",
+    "ajv": "^8.12.0",
+    "ajv-formats": "^2.1.1",
+    "chalk": "^4.1.2",
+    "glob": "^10.3.10",
+    "js-yaml": "^4.1.0",
+    "json-schema-to-typescript": "^13.1.2",
+    "tsx": "^4.7.0"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.54.0",
+    "@radix-ui/react-progress": "^1.1.7",
+    "mustache": "^4.2.0",
+    "prettier": "^3.5.3",
+    "react-markdown": "^10.1.0",
+    "yaml": "^2.8.0"
+  }
+}

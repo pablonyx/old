@@ -1,0 +1,121 @@
+/* Recording step animations */
+@keyframes slideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes blink {
+  0%, 50% {
+    opacity: 1;
+  }
+  51%, 100% {
+    opacity: 0;
+  }
+}
+
+@keyframes pulse {
+  0% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 0.8;
+  }
+}
+
+@keyframes mergeOut {
+  to {
+    opacity: 0;
+    transform: scale(0.9) translateY(-10px);
+  }
+}
+
+/* Tailwind utility classes for recording animations */
+.animate-slideIn {
+  animation: slideIn 0.3s ease-out;
+}
+
+.animate-blink {
+  animation: blink 1s infinite;
+}
+
+.animate-pulse-smooth {
+  animation: pulse 2s ease-in-out infinite;
+}
+
+/* Recording step states */
+.recording-step {
+  animation: slideIn 0.3s ease-out;
+  transition: all 0.2s ease-out;
+}
+
+.streaming-step {
+  border-color: rgb(239 68 68 / 0.5);
+  background: rgb(239 68 68 / 0.05);
+}
+
+.streaming-step .typing-cursor {
+  animation: blink 1s infinite;
+}
+
+.pending-step {
+  opacity: 0.7;
+  transform: scale(0.98);
+}
+
+.pending-step:hover {
+  opacity: 0.85;
+}
+
+/* Smooth transitions */
+.step-card[data-merging="true"] {
+  animation: mergeOut 0.3s ease-out forwards;
+}
+
+/* Recording indicator */
+.recording-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.75rem;
+  background: rgb(239 68 68 / 0.1);
+  border: 1px solid rgb(239 68 68 / 0.3);
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: rgb(127 29 29);
+}
+
+.recording-indicator .recording-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  background: rgb(239 68 68);
+  border-radius: 50%;
+  animation: pulse 2s ease-in-out infinite;
+}
+
+/* Streaming value animation */
+.streaming-value {
+  position: relative;
+  display: inline-block;
+}
+
+.streaming-value::after {
+  content: '|';
+  position: absolute;
+  right: -2px;
+  animation: blink 1s infinite;
+  color: rgb(239 68 68);
+  font-weight: normal;
+}

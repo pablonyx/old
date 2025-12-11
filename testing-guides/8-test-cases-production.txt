@@ -1,0 +1,326 @@
+PRODUCTION TEST CASES
+=====================
+Intensive staging/production validation tests (10-30 min runtime)
+Use real services, actual data, full browser
+
+TEST 1: full GitHub integration and sync
+----------------------------------------
+DESCRIPTION: Intensive bidirectional sync with real GitHub
+PRIORITY: P1 - Critical
+RUNTIME: ~3 min
+PREREQUISITES: GitHub account with API access
+STEPS:
+1. Login
+2. Create project
+3. Connect to real GitHub
+4. Create repository
+5. Make multiple edits in Lovable
+6. Verify commits in GitHub
+7. Clone repo, edit locally, push
+8. Wait for sync (up to 30s)
+9. Verify changes in Lovable preview
+10. Create branch, switch, verify isolation
+ASSERTIONS:
+- Repository created on GitHub
+- All commits present with correct messages
+- Bidirectional sync working
+- Branch isolation maintained
+- File structure matches
+
+TEST 2: Supabase connection and auth implementation
+---------------------------------------------------
+DESCRIPTION: Real DB integration with data persistence
+PRIORITY: P1 - Critical
+RUNTIME: ~2 min
+PREREQUISITES: Supabase project with credentials
+STEPS:
+1. Login
+2. Connect to real Supabase project
+3. Prompt: "Add full auth system"
+4. Signup new user in preview
+5. Verify user in Supabase DB
+6. Login as new user
+7. Create data (e.g., post)
+8. Verify data stored in DB
+9. Disconnect/reconnect, verify recovery
+ASSERTIONS:
+- Auth tables created in Supabase
+- User registration works
+- Data persists in database
+- Session management works
+- Reconnection preserves data
+
+TEST 3: project deployment and custom domain
+--------------------------------------------
+DESCRIPTION: Full publish flow with real hosting
+PRIORITY: P1 - Critical
+RUNTIME: ~5 min
+PREREQUISITES: DNS access for test domain
+STEPS:
+1. Create complex project
+2. Publish to real URL
+3. Verify site loads externally
+4. Add custom domain (use test domain)
+5. Configure DNS
+6. Wait for propagation (up to 5min)
+7. Verify site on custom domain
+8. Republish update
+9. Verify changes live
+ASSERTIONS:
+- Site accessible at generated URL
+- HTTPS certificate valid
+- Custom domain resolves
+- Updates deploy successfully
+- No broken assets
+
+TEST 4: team collaboration in workspace
+---------------------------------------
+DESCRIPTION: Multi-user flow with real invites
+PRIORITY: P1 - Critical
+RUNTIME: ~2 min
+PREREQUISITES: Two test accounts
+STEPS:
+1. Login as admin
+2. Create workspace
+3. Invite user (real email)
+4. Switch to invited user account
+5. Accept invite
+6. Both users edit same project
+7. Verify changes sync in real-time
+8. Move project to another workspace
+9. Verify permissions enforced
+ASSERTIONS:
+- Invite email received
+- User can join workspace
+- Real-time sync works
+- Permission model enforced
+- Project mobility works
+
+TEST 5: agent mode complex task
+-------------------------------
+DESCRIPTION: Long-running agent workflow
+PRIORITY: P2 - Important
+RUNTIME: ~3 min
+STEPS:
+1. Enable agent mode
+2. Prompt: "Build full CRUD app with DB"
+3. Wait for agent steps (up to 2min)
+4. Verify multi-file changes
+5. Test CRUD operations
+6. Introduce error, verify auto-fix
+ASSERTIONS:
+- Agent completes task
+- Multiple files created
+- CRUD operations functional
+- Error recovery works
+- Code quality acceptable
+
+TEST 6: subscription upgrade and billing
+----------------------------------------
+DESCRIPTION: Real payment flow (use test card)
+PRIORITY: P1 - Critical
+RUNTIME: ~2 min
+PREREQUISITES: Stripe test mode credentials
+STEPS:
+1. Start on free plan
+2. Attempt pro feature
+3. Upgrade to pro
+4. Complete payment (test card: 4242...)
+5. Verify features unlocked
+6. Create project, use credits
+7. Downgrade, verify restrictions
+ASSERTIONS:
+- Payment processes successfully
+- Features unlock immediately
+- Credit tracking works
+- Downgrade restrictions apply
+- No double billing
+
+TEST 7: import/export to GitHub
+-------------------------------
+DESCRIPTION: Full codebase transfer
+PRIORITY: P2 - Important
+RUNTIME: ~2 min
+STEPS:
+1. Create project with files
+2. Export to real GitHub
+3. Verify all files/dependencies in repo
+4. Import from GitHub (workaround if needed)
+5. Verify project loads
+6. Deploy exported code externally
+ASSERTIONS:
+- All files exported correctly
+- Dependencies included
+- Import preserves structure
+- Code runs independently
+- No proprietary dependencies
+
+TEST 8: community project remix and publish
+-------------------------------------------
+DESCRIPTION: End-to-end community flow
+PRIORITY: P3 - Valuable
+RUNTIME: ~2 min
+STEPS:
+1. Search community projects
+2. Open one, click "Remix"
+3. Login if needed
+4. Edit remixed project
+5. Publish to real URL
+6. Verify live site
+ASSERTIONS:
+- Remix creates new project
+- Original unchanged
+- Edits save correctly
+- Publishes successfully
+- Attribution preserved
+
+TEST 9: error recovery in production
+------------------------------------
+DESCRIPTION: Simulate failures and recover
+PRIORITY: P1 - Critical
+RUNTIME: ~2 min
+STEPS:
+1. Force build error
+2. Verify error UI
+3. Attempt fixes (3x)
+4. Revert to previous version
+5. Verify recovery
+6. Simulate network failure
+7. Verify retry/resilience
+ASSERTIONS:
+- Errors shown clearly
+- Recovery attempts work
+- Revert restores function
+- Network resilience works
+- No data loss
+
+TEST 10: multi-user concurrent editing
+--------------------------------------
+DESCRIPTION: Real-time collaboration stress test
+PRIORITY: P2 - Important
+RUNTIME: ~3 min
+PREREQUISITES: 3 test accounts
+STEPS:
+1. Invite 3 users to project
+2. All users edit simultaneously
+3. Verify changes merge without conflicts
+4. One user publishes
+5. Verify all see live version
+ASSERTIONS:
+- No edit conflicts
+- Changes merge correctly
+- All users see updates
+- Publish doesn't break sync
+- Performance acceptable
+
+TEST 11: asset upload and management
+------------------------------------
+DESCRIPTION: Handle large files with real storage
+PRIORITY: P2 - Important
+RUNTIME: ~2 min
+STEPS:
+1. Upload multiple images (5MB+ each)
+2. Use in project
+3. Verify display in preview
+4. Delete unused
+5. Verify storage cleanup
+6. Publish, verify assets load
+ASSERTIONS:
+- Large files upload successfully
+- Images display correctly
+- Deletion removes from storage
+- Published site loads assets
+- CDN serves optimized versions
+
+TEST 12: SEO and metadata optimization
+--------------------------------------
+DESCRIPTION: Post-deploy verification
+PRIORITY: P3 - Valuable
+RUNTIME: ~2 min
+STEPS:
+1. Create project
+2. Add meta tags via prompt
+3. Publish
+4. Verify meta in page source
+5. Simulate search crawl
+6. Check indexing (mock or real)
+ASSERTIONS:
+- Meta tags present in HTML
+- Open Graph tags correct
+- Sitemap generated
+- Robots.txt appropriate
+- Schema markup valid
+
+TEST 13: integration with external API
+--------------------------------------
+DESCRIPTION: Real payment flow with Stripe
+PRIORITY: P2 - Important
+RUNTIME: ~3 min
+PREREQUISITES: Stripe test account
+STEPS:
+1. Connect Stripe (real test account)
+2. Prompt: "Add payment button"
+3. Test checkout
+4. Verify webhook handling
+5. Publish, test live payment
+ASSERTIONS:
+- Stripe integration works
+- Checkout completes
+- Webhooks received
+- Payment recorded
+- Error handling works
+
+TEST 14: workspace migration and data export
+--------------------------------------------
+DESCRIPTION: Data integrity during moves
+PRIORITY: P3 - Valuable
+RUNTIME: ~2 min
+STEPS:
+1. Create workspace with projects
+2. Export data
+3. Migrate to new workspace
+4. Verify all data intact
+5. Delete old workspace
+ASSERTIONS:
+- Export includes all data
+- Migration preserves everything
+- No orphaned resources
+- Permissions updated
+- Billing transferred
+
+TEST 15: performance under load
+-------------------------------
+DESCRIPTION: Stress test with multiple actions
+PRIORITY: P2 - Important
+RUNTIME: ~5 min
+PREREQUISITES: Load testing tool
+STEPS:
+1. Create large project (50+ files)
+2. Perform 50 edits in sequence
+3. Publish
+4. Load test URL with 100 concurrent users
+5. Verify no crashes
+ASSERTIONS:
+- Editor remains responsive
+- All edits saved
+- Publish succeeds
+- Site handles load
+- No memory leaks
+
+TEST CONFIGURATION
+------------------
+Config for production tests:
+{
+  "timeout": 300000,
+  "retries": 1,
+  "parallel": false,
+  "headless": false,
+  "viewport": { "width": 1920, "height": 1080 },
+  "realServices": true,
+  "testAccounts": {
+    "github": "test-account-1",
+    "supabase": "test-project-1",
+    "stripe": "test-mode"
+  },
+  "cleanup": "afterEach"
+}

@@ -1,0 +1,131 @@
+**/node_modules/**
+**/dist/**
+**/build/**
+**/coverage/**
+**/logs/**
+**/tmp/**
+# SpecStory explanation file
+.specstory/.what-is-this.md
+**/.DS_Store
+**/dist
+**/.specstory
+.vercel
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.env
+.env.*
+env/
+venv/
+.venv/
+ENV/
+*.egg-info/
+dist/
+build/
+*.egg
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project specific
+logs/
+*.log
+.coverage
+htmlcov/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# Secrets
+secrets/
+*.pem
+*.key
+
+# Docker
+docker-compose.override.yml
+
+# Node modules (for frontend)
+node_modules/
+.next/
+out/
+.turbo/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Alembic
+alembic.ini.local
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# Uploads
+uploads/
+media/
+
+# Generated files
+*.generated.ts
+*.generated.js
+
+# Local development
+local_settings.py
+*.local
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb
+
+# Testing
+test_output/
+test_results/
+coverage.xml
+*.cover
+.nyc_output/
+
+# Documentation
+docs/_build/
+site/
+
+# Backup files
+*.bak
+*.backup
+*~
+
+# Cache
+.cache/
+*.cache
+
+# Environment specific
+.env.local
+.env.development
+.env.test
+.env.production
+!.env.example
+
+# Podcasts - exclude audio files
+podcasts/*.mp3
+podcasts/*.wav
+podcasts/*.m4a
+podcasts/*.flac
+podcasts/*.ogg
+podcasts/*.aac

@@ -1,0 +1,850 @@
+$schema: https://json-schema.org/draft/2020-12/schema
+title: Test Step Schema
+type: object
+properties:
+  type:
+    enum:
+      - AI_NL
+      - CLICK
+      - TYPE
+      - NAVIGATE
+      - WAIT_FOR_URL
+      - WAIT
+      - ELEMENT_CHECK
+      - AI_ASSERTION
+      - PAGE_CHECK
+      - JS_ASSERT
+      - FILE_UPLOAD
+      - STEP_MODULE
+      - SCROLL
+      - HOVER
+      - SELECT
+      - FLEXIBLE_SELECT
+      - COPY
+      - PASTE
+      - COPY_TO_CLIPBOARD
+      - SIMULATE_MICROPHONE
+      - STORE
+      - RELOAD
+      - BROWSER_BACK
+      - BROWSER_FORWARD
+      - GET_PAGE_TEXT
+      - EMAIL_CREATE_INBOX
+      - WAIT_FOR_EMAIL
+      - EMAIL_EXTRACT
+      - NL_AGENT_VERDICT
+      - COOKIE
+oneOf:
+  - type: object
+    properties:
+      type:
+        const: AI_NL
+      title:
+        type: string
+      objective:
+        type: string
+      mode:
+        type: string
+        enum:
+          - ai
+          - compiled
+        default: ai
+      timeout:
+        type: number
+        default: 30000
+      includeVisualContext:
+        type: boolean
+        default: true
+      verifySuccess:
+        type: boolean
+        default: false
+      successOnAllActions:
+        type: boolean
+        default: false
+      lockSuccessPath:
+        type: boolean
+        default: false
+      cachedSubsteps:
+        type: array
+      cacheMetadata:
+        type: object
+    required:
+      - type
+      - objective
+      - mode
+      - timeout
+      - includeVisualContext
+      - verifySuccess
+      - successOnAllActions
+      - lockSuccessPath
+  - type: object
+    properties:
+      type:
+        const: CLICK
+      title:
+        type: string
+      targetDescription:
+        type: string
+      targetType:
+        type: string
+        enum:
+          - description
+          - coordinates
+        default: description
+      x:
+        type: number
+      y:
+        type: number
+      pressEnter:
+        type: boolean
+        default: false
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - pressEnter
+  - type: object
+    properties:
+      type:
+        const: TYPE
+      title:
+        type: string
+      targetDescription:
+        type: string
+      value:
+        type: string
+      delay:
+        type: number
+      replaceContent:
+        type: boolean
+      pressEnter:
+        type: boolean
+        default: false
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - targetDescription
+      - value
+      - pressEnter
+  - type: object
+    properties:
+      type:
+        const: NAVIGATE
+      title:
+        type: string
+      url:
+        type: string
+    required:
+      - type
+      - url
+  - type: object
+    properties:
+      type:
+        const: WAIT_FOR_URL
+      title:
+        type: string
+      pattern:
+        type: string
+      matcherType:
+        type: string
+        enum:
+          - GLOB
+          - REGEX
+        default: GLOB
+      timeout:
+        type: number
+        default: 10000
+    required:
+      - type
+      - pattern
+      - matcherType
+      - timeout
+  - type: object
+    properties:
+      type:
+        const: WAIT
+      title:
+        type: string
+      waitMode:
+        type: string
+        enum:
+          - fixed
+          - ai
+          - text
+        default: fixed
+      fixedDuration:
+        type: number
+        default: 1000
+      maxTimeout:
+        type: number
+        default: 30000
+      condition:
+        type: string
+      targetText:
+        type: string
+      caseSensitive:
+        type: boolean
+        default: false
+      partialMatch:
+        type: boolean
+        default: true
+    required:
+      - type
+      - waitMode
+      - fixedDuration
+      - maxTimeout
+      - condition
+      - targetText
+      - caseSensitive
+      - partialMatch
+  - type: object
+    properties:
+      type:
+        const: ELEMENT_CHECK
+      title:
+        type: string
+      targetDescription:
+        type: string
+      assertionType:
+        type: string
+        enum:
+          - ELEMENT_TEXT
+          - ELEMENT_ATTRIBUTE
+          - ELEMENT_STATE
+          - EXISTS
+      expectedValue:
+        type: string
+      attributeName:
+        type: string
+      elementState:
+        type: string
+        enum:
+          - visible
+          - hidden
+          - enabled
+          - disabled
+          - checked
+          - unchecked
+          - editable
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - targetDescription
+      - assertionType
+  - type: object
+    properties:
+      type:
+        const: AI_ASSERTION
+      title:
+        type: string
+      assertion:
+        type: string
+    required:
+      - type
+      - assertion
+  - type: object
+    properties:
+      type:
+        const: PAGE_CHECK
+      title:
+        type: string
+      value:
+        type: string
+      caseSensitive:
+        type: boolean
+        default: false
+      useRegex:
+        type: boolean
+        default: false
+      searchVisibleOnly:
+        type: boolean
+        default: true
+    required:
+      - type
+      - value
+      - caseSensitive
+  - type: object
+    properties:
+      type:
+        const: JS_ASSERT
+      title:
+        type: string
+      description:
+        type: string
+      code:
+        type: string
+      inBrowser:
+        type: boolean
+        default: true
+    required:
+      - type
+      - description
+      - code
+      - inBrowser
+  - type: object
+    properties:
+      type:
+        const: FILE_UPLOAD
+      title:
+        type: string
+      targetDescription:
+        type: string
+      files:
+        type: array
+      waitForProcessing:
+        type: boolean
+        default: false
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - targetDescription
+      - files
+      - waitForProcessing
+  - type: object
+    properties:
+      type:
+        const: STEP_MODULE
+      title:
+        type: string
+      moduleSlug:
+        type: string
+      parameters:
+        type: object
+    required:
+      - type
+      - title
+      - moduleSlug
+  - type: object
+    properties:
+      type:
+        const: SCROLL
+      title:
+        type: string
+      targetDescription:
+        type: string
+      direction:
+        type: string
+        enum:
+          - down
+          - up
+          - left
+          - right
+          - top
+          - bottom
+        default: down
+      scrollBy:
+        type: string
+        enum:
+          - pixels
+          - viewport
+          - end
+        default: viewport
+      amount:
+        type: number
+        default: 300
+      behavior:
+        type: string
+        enum:
+          - instant
+          - smooth
+        default: instant
+      waitAfter:
+        type: number
+        default: 100
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - direction
+      - scrollBy
+      - behavior
+  - type: object
+    properties:
+      type:
+        const: HOVER
+      title:
+        type: string
+      targetDescription:
+        type: string
+      duration:
+        type: number
+        default: 0
+      offsetX:
+        type: number
+        default: 0
+      offsetY:
+        type: number
+        default: 0
+      position:
+        type: string
+        enum:
+          - center
+          - topLeft
+          - topRight
+          - bottomLeft
+          - bottomRight
+        default: center
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - targetDescription
+      - position
+  - type: object
+    properties:
+      type:
+        const: SELECT
+      title:
+        type: string
+      targetDescription:
+        type: string
+      selectionMethod:
+        type: string
+        enum:
+          - value
+          - text
+          - index
+        default: value
+      optionValue:
+        type: string
+      optionText:
+        type: string
+      optionIndex:
+        type: number
+      waitForChange:
+        type: boolean
+        default: true
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - targetDescription
+      - selectionMethod
+      - waitForChange
+  - type: object
+    properties:
+      type:
+        const: FLEXIBLE_SELECT
+      title:
+        type: string
+      targetDescription:
+        type: string
+      optionSelector:
+        type: string
+      selectionMethod:
+        type: string
+        enum:
+          - auto
+          - text
+          - value
+          - selector
+          - contains
+        default: auto
+      waitForOptions:
+        type: boolean
+        default: true
+      optionContainerSelector:
+        type: string
+      verifyClose:
+        type: boolean
+        default: true
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - targetDescription
+      - optionSelector
+      - selectionMethod
+      - waitForOptions
+      - verifyClose
+  - type: object
+    properties:
+      type:
+        const: COPY
+      title:
+        type: string
+      targetDescription:
+        type: string
+      copyMethod:
+        type: string
+        enum:
+          - element
+          - selection
+          - all
+        default: element
+      storeAs:
+        type: string
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - copyMethod
+  - type: object
+    properties:
+      type:
+        const: PASTE
+      title:
+        type: string
+      targetDescription:
+        type: string
+      pasteMethod:
+        type: string
+        enum:
+          - keyboard
+          - direct
+          - replace
+        default: keyboard
+      clearFirst:
+        type: boolean
+        default: false
+      fromVariable:
+        type: string
+      selectorMode:
+        type: string
+        default: direct
+      cache:
+        type: object
+      disableAiRecovery:
+        type: boolean
+        default: false
+    required:
+      - type
+      - targetDescription
+      - pasteMethod
+      - clearFirst
+  - type: object
+    properties:
+      type:
+        const: COPY_TO_CLIPBOARD
+      title:
+        type: string
+      inputMethod:
+        type: string
+        enum:
+          - text
+          - variable
+          - template
+        default: text
+      text:
+        type: string
+      fromVariable:
+        type: string
+      template:
+        type: string
+    required:
+      - type
+      - inputMethod
+  - type: object
+    properties:
+      type:
+        const: SIMULATE_MICROPHONE
+      title:
+        type: string
+      action:
+        type: string
+        enum:
+          - start
+          - stop
+        default: start
+      audioUrl:
+        type: string
+      loop:
+        type: boolean
+        default: false
+      volume:
+        type: number
+        default: 1
+    required:
+      - type
+      - action
+      - loop
+      - volume
+  - type: object
+    properties:
+      type:
+        const: STORE
+      title:
+        type: string
+      variableName:
+        type: string
+      extractionMethod:
+        type: string
+        enum:
+          - javascript
+          - ai
+        default: javascript
+      javascriptCode:
+        type: string
+      aiPrompt:
+        type: string
+      transformation:
+        type: string
+        enum:
+          - none
+          - uppercase
+          - lowercase
+          - number
+          - trim
+        default: none
+      fallbackValue:
+        type: string
+    required:
+      - type
+      - variableName
+      - extractionMethod
+  - type: object
+    properties:
+      type:
+        const: RELOAD
+      title:
+        type: string
+      hardReload:
+        type: boolean
+        default: false
+      waitUntil:
+        type: string
+        enum:
+          - load
+          - domcontentloaded
+          - networkidle0
+          - networkidle2
+        default: domcontentloaded
+      timeout:
+        type: number
+        default: 30000
+    required:
+      - type
+      - hardReload
+      - waitUntil
+      - timeout
+  - type: object
+    properties:
+      type:
+        const: BROWSER_BACK
+      title:
+        type: string
+      timeout:
+        type: number
+        default: 10000
+    required:
+      - type
+      - timeout
+  - type: object
+    properties:
+      type:
+        const: BROWSER_FORWARD
+      title:
+        type: string
+      timeout:
+        type: number
+        default: 10000
+    required:
+      - type
+      - timeout
+  - type: object
+    properties:
+      type:
+        const: GET_PAGE_TEXT
+      title:
+        type: string
+      includeHeadings:
+        type: boolean
+        default: true
+      includeLinks:
+        type: boolean
+        default: true
+      includeAltText:
+        type: boolean
+        default: false
+      maxLength:
+        type: number
+        default: 0
+      selector:
+        type: string
+      storeAs:
+        type: string
+    required:
+      - type
+      - includeHeadings
+      - includeLinks
+      - includeAltText
+  - type: object
+    properties:
+      type:
+        const: EMAIL_CREATE_INBOX
+      title:
+        type: string
+      inboxName:
+        type: string
+      email:
+        type: string
+      storeAs:
+        type: string
+    required:
+      - type
+      - inboxName
+      - storeAs
+  - type: object
+    properties:
+      type:
+        const: WAIT_FOR_EMAIL
+      title:
+        type: string
+      inbox:
+        type: string
+      timeout:
+        type: number
+        default: 60
+      fromAddress:
+        type: string
+      subject:
+        type: string
+      storeAs:
+        type: string
+    required:
+      - type
+      - inbox
+      - timeout
+  - type: object
+    properties:
+      type:
+        const: EMAIL_EXTRACT
+      title:
+        type: string
+      emailVariable:
+        type: string
+      extractType:
+        type: string
+        enum:
+          - code
+          - link
+          - subject
+          - sender
+          - custom
+      pattern:
+        type: string
+      linkText:
+        type: string
+      storeAs:
+        type: string
+    required:
+      - type
+      - emailVariable
+      - extractType
+      - storeAs
+  - type: object
+    properties:
+      type:
+        const: NL_AGENT_VERDICT
+      title:
+        type: string
+      description:
+        type: string
+      verdict:
+        type: string
+    required:
+      - type
+  - type: object
+    properties:
+      type:
+        const: COOKIE
+      title:
+        type: string
+      action:
+        type: string
+        enum:
+          - set
+          - get
+          - delete
+          - clear
+        default: set
+      name:
+        type: string
+      value:
+        type: string
+      domain:
+        type: string
+      path:
+        type: string
+        default: /
+      secure:
+        type: boolean
+        default: false
+      httpOnly:
+        type: boolean
+        default: false
+      sameSite:
+        type: string
+        enum:
+          - Strict
+          - Lax
+          - None
+        default: Lax
+      storeVariable:
+        type: string
+    required:
+      - type
+      - action
+      - name
+      - value
+      - path
+      - secure
+      - httpOnly
+      - sameSite

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Test Substeps</title>
+  <script>
+    // Test data structure
+    const testStep = {
+      type: 'AI_NL',
+      payload: {
+        id: 'test-123',
+        mode: 'compiled',
+        cachedSubsteps: [
+          {
+            verb: 'NAVIGATE',
+            args: { url: '/login' },
+            reasoning: 'Going to login page'
+          },
+          {
+            verb: 'TYPE',
+            args: { value: 'user@example.com', targetDescription: 'Email field' },
+            reasoning: 'Entering email'
+          },
+          {
+            verb: 'CLICK',
+            args: { targetDescription: 'Submit button' },
+            reasoning: 'Clicking submit'
+          }
+        ]
+      }
+    };
+
+    console.log('Test step structure:', testStep);
+    console.log('Should render substeps:',
+      testStep.type === 'AI_NL' &&
+      testStep.payload.mode === 'compiled' &&
+      testStep.payload.cachedSubsteps &&
+      testStep.payload.cachedSubsteps.length > 0
+    );
+  </script>
+</head>
+<body>
+  <h1>Check console for test data</h1>
+</body>
+</html>

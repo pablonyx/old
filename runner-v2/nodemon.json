@@ -1,0 +1,24 @@
+{
+  "watch": [
+    "core/**/*.ts",
+    "handlers/**/*.ts",
+    "ws/**/*.ts",
+    "observe/**/*.ts",
+    "record/**/*.ts",
+    "start.ts"
+  ],
+  "ignore": [
+    "**/*.test.ts",
+    "**/*.spec.ts",
+    "dist/**",
+    "node_modules/**",
+    "tests/**"
+  ],
+  "ext": "ts",
+  "exec": "tsx start.ts",
+  "env": {
+    "DEBUG": "true",
+    "NODE_ENV": "development"
+  },
+  "delay": "1000"
+}

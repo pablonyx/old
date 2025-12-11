@@ -1,0 +1,198 @@
+TEST EXECUTION STRATEGY GUIDE
+==============================
+
+TEST PYRAMID FOR THIS CODEBASE
+-------------------------------
+        /\
+       /  \  5% - Manual Exploratory
+      /----\
+     /      \  15% - E2E Production Tests
+    /--------\
+   /          \  30% - E2E Core Tests
+  /------------\
+ /              \  50% - Unit/Integration
+/________________\
+
+EXECUTION MATRIX
+----------------
+| Trigger        | Core Tests | Prod Tests  | Time Budget |
+|----------------|------------|-------------|-------------|
+| PR Push        | ✅ All     | ❌          | 5 min       |
+| Merge to Main  | ✅ All     | 3 Critical  | 15 min      |
+| Deploy Staging | ✅ All     | ✅ All      | 30 min      |
+| Deploy Prod    | 5 Smoke    | 5 Critical  | 10 min      |
+| Nightly        | ✅ All     | ✅ All      | 45 min      |
+
+PARALLELIZATION STRATEGY
+------------------------
+// Run independent tests simultaneously
+await Promise.all([
+  authSuite.run(),
+  staticPagesSuite.run(),
+  searchSuite.run()
+]);
+
+// Sequential for dependent tests
+await projectCreation.run();
+await projectEditing.run(); // Needs created project
+
+CORE FUNCTIONALITY TESTS (16 TESTS)
+------------------------------------
+Priority 1 (Must Have):
+1. basic login flow - Auth foundation
+2. create simple project - Core value prop
+3. edit existing project - Most common action
+4. error dialog handling - Prevents cascades
+5. logout flow - Session cleanup
+
+Priority 2 (Should Have):
+6. mobile menu open/close - Mobile critical
+7. open existing project - Dashboard nav
+8. visual editor basics - Key feature
+9. search community projects - Discovery
+10. invite team member - Collaboration
+
+Priority 3 (Nice to Have):
+11. basic signup navigation - Onboarding
+12. load static pages - SEO/Content
+13. cookie consent handling - Compliance
+14. switch mobile views - Mobile UX
+15. basic settings update - User management
+
+PRODUCTION TESTS (15 TESTS)
+----------------------------
+Priority 1 (Critical):
+1. full GitHub integration and sync - Complex integration
+2. Supabase connection and auth - Data integrity
+3. team collaboration in workspace - Real-time sync
+4. error recovery in production - Resilience
+5. subscription upgrade and billing - Revenue
+
+Priority 2 (Important):
+6. project deployment and custom domain - Core feature
+7. agent mode complex task - AI capabilities
+8. multi-user concurrent editing - Collaboration
+9. asset upload and management - Media handling
+10. performance under load - Scalability
+
+Priority 3 (Valuable):
+11. import/export to GitHub - Portability
+12. community project remix - Growth
+13. SEO and metadata optimization - Marketing
+14. integration with external API - Extensions
+15. workspace migration - Data management
+
+TEST SUITE ORGANIZATION
+-----------------------
+/tests
+  /e2e
+    /core
+      - auth.spec.ts
+      - projects.spec.ts
+      - navigation.spec.ts
+      - mobile.spec.ts
+    /production
+      - github-integration.spec.ts
+      - deployments.spec.ts
+      - collaboration.spec.ts
+      - performance.spec.ts
+    /fixtures
+      - users.json
+      - projects.json
+    /utils
+      - helpers.ts
+      - selectors.ts
+
+CONFIGURATION SETUP
+-------------------
+// playwright.config.ts
+export default {
+  projects: [
+    {
+      name: 'core',
+      testMatch: '**/core/*.spec.ts',
+      timeout: 30000,
+      retries: 2,
+    },
+    {
+      name: 'production',
+      testMatch: '**/production/*.spec.ts',
+      timeout: 120000,
+      retries: 1,
+    }
+  ],
+  use: {
+    baseURL: process.env.BASE_URL,
+    screenshot: 'only-on-failure',
+    video: 'retain-on-failure',
+  }
+};
+
+FLAKY TEST MANAGEMENT
+---------------------
+1. Identify:
+   - Track test success rate
+   - Flag tests failing >10% of runs
+
+2. Diagnose:
+   - Add verbose logging
+   - Record videos
+   - Check timing issues
+
+3. Fix:
+   - Add explicit waits
+   - Improve selectors
+   - Mock unstable dependencies
+
+4. Monitor:
+   - Dashboard with pass rates
+   - Alert on degradation
+   - Weekly review meeting
+
+REPORTING & METRICS
+-------------------
+Key Metrics:
+- Test execution time
+- Pass/fail rate by suite
+- Flakiness score
+- Coverage percentage
+- Time to feedback
+
+Reports:
+- HTML report for developers
+- Slack notification for failures
+- JIRA ticket for bugs
+- Dashboard for trends
+
+TEST DATA MANAGEMENT
+--------------------
+Strategies:
+1. Seeded: Pre-populate database
+2. Generated: Create during test
+3. Fixtures: JSON test data
+4. Factories: Programmatic creation
+
+Cleanup:
+- After each test (preferred)
+- Nightly full reset
+- Tagged with test run ID
+
+CONTINUOUS IMPROVEMENT
+----------------------
+Weekly:
+□ Review flaky tests
+□ Update selectors
+□ Add new test cases
+□ Remove obsolete tests
+
+Monthly:
+□ Analyze failure patterns
+□ Optimize slow tests
+□ Update test strategy
+□ Train team on best practices
+
+Quarterly:
+□ Full test audit
+□ Tool evaluation
+□ Strategy refinement
+□ ROI assessment

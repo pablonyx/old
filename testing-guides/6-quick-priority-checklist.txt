@@ -1,0 +1,199 @@
+QUICK PRIORITY CHECKLIST & PRO TIPS
+====================================
+
+WEEK 1 - FOUNDATION
+-------------------
+□ Trace 3 critical user flows completely
+  - Login → Create Project → Deploy
+  - Signup → GitHub Connect → Sync
+  - Project Edit → Preview → Publish
+
+□ Write 5 core smoke tests
+  - basic login flow
+  - create simple project
+  - edit existing project
+  - error dialog handling
+  - logout flow
+
+□ Set up test runner locally
+  - Install Playwright/Puppeteer
+  - Configure test environment
+  - Create test user accounts
+  - Set up local database
+
+□ Document service dependencies
+  - API → Database connections
+  - Frontend → API endpoints
+  - Runner → WebSocket channels
+  - External service integrations
+
+WEEK 2 - EXPANSION
+------------------
+□ Add 10 more core tests
+  - Complete Priority 2 & 3 tests
+  - Mobile responsiveness tests
+  - Basic collaboration flows
+  - Settings and profile tests
+
+□ Implement 3 production tests
+  - full GitHub integration
+  - Supabase connection
+  - team collaboration
+
+□ Create failure runbook
+  - Common errors and fixes
+  - Rollback procedures
+  - Contact escalation paths
+  - Debug commands
+
+□ Set up CI integration
+  - GitHub Actions workflow
+  - Test result reporting
+  - Failure notifications
+  - Artifact storage
+
+WEEK 3 - HARDENING
+------------------
+□ Add retry logic for flaky tests
+  - Network-dependent tests
+  - Timing-sensitive operations
+  - Third-party integrations
+
+□ Create test data fixtures
+  - User accounts
+  - Project templates
+  - Mock API responses
+  - File uploads
+
+□ Build monitoring dashboard
+  - Test execution trends
+  - Failure rate by test
+  - Execution time tracking
+  - Coverage metrics
+
+□ Document test strategy
+  - Test pyramid ratios
+  - Execution triggers
+  - Maintenance procedures
+  - Team responsibilities
+
+PRO TIPS
+--------
+1. START NARROW
+   One perfect test > ten flaky tests
+   Focus on critical path first
+
+2. TEST USER JOURNEYS
+   Not features in isolation
+   Follow real user workflows
+
+3. FAIL FAST
+   If login breaks, skip remaining tests
+   Save time and resources
+
+4. SCREENSHOT EVERYTHING
+   await page.screenshot() on failures
+   Visual debugging is faster
+
+5. VERSION LOCK
+   Pin dependencies to avoid surprises
+   package-lock.json is your friend
+
+6. MOCK SMARTLY
+   External services: YES
+   Internal APIs: NO
+   Database: SOMETIMES
+
+7. CLEAN STATE
+   Each test should be independent
+   No shared state between tests
+
+COMMON PITFALLS TO AVOID
+------------------------
+❌ Testing implementation details
+   ✅ Test user-visible behavior
+
+❌ Arbitrary waits (sleep/timeout)
+   ✅ Wait for specific conditions
+
+❌ Complex selectors (.div > span:nth-child(3))
+   ✅ Simple, semantic selectors
+
+❌ Ignored flaky tests
+   ✅ Fix or remove immediately
+
+❌ No cleanup after tests
+   ✅ Always reset to clean state
+
+❌ Testing in production
+   ✅ Use staging/test environments
+
+❌ Manual test updates
+   ✅ Automate maintenance tasks
+
+DAILY HABITS
+------------
+Morning:
+- Check nightly test results
+- Triage any failures
+- Update flaky test list
+
+During Development:
+- Run relevant tests before commit
+- Add data-testid to new elements
+- Update tests with feature changes
+
+End of Day:
+- Ensure CI is green
+- Document any test issues
+- Plan tomorrow's test work
+
+SUCCESS METRICS
+---------------
+Target Goals:
+- Core test suite: <5 min runtime
+- Production suite: <30 min runtime
+- Test reliability: >95% pass rate
+- Flaky tests: <5% of total
+- PR feedback time: <10 minutes
+- Bug escape rate: <1 per week
+
+EMERGENCY PROCEDURES
+--------------------
+If all tests fail:
+1. Check test environment health
+2. Verify database connectivity
+3. Check external service status
+4. Review recent deployments
+5. Rollback if necessary
+
+If specific test fails repeatedly:
+1. Run locally to reproduce
+2. Add debug logging
+3. Check for environment differences
+4. Review recent code changes
+5. Quarantine if blocking deploys
+
+RESOURCES & TOOLS
+-----------------
+Essential Tools:
+- Playwright/Puppeteer - Browser automation
+- Jest/Mocha - Test runners
+- GitHub Actions - CI/CD
+- Allure/Mochawesome - Reporting
+- Faker.js - Test data generation
+- Mockoon - API mocking
+
+Documentation:
+- Playwright: playwright.dev
+- Testing Best Practices: testingjavascript.com
+- CI/CD: docs.github.com/actions
+
+REMEMBER
+--------
+The goal is not 100% coverage, but 100% confidence.
+Focus on tests that give you the most confidence
+with the least maintenance burden.
+
+Tests are living documentation - keep them simple,
+clear, and focused on what matters to users.

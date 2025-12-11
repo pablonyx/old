@@ -1,0 +1,51 @@
+# Node modules
+**/node_modules
+**/.pnpm-store
+
+# Build outputs
+**/dist
+**/build
+**/.next
+**/out
+
+# Development files
+**/.git
+**/.gitignore
+**/*.log
+**/.DS_Store
+**/.env
+**/.env.*
+**/*.md
+
+# Test files
+**/coverage
+**/.nyc_output
+**/__tests__
+**/*.test.*
+**/*.spec.*
+
+# IDE files
+**/.vscode
+**/.idea
+**/*.swp
+**/*.swo
+
+# Python files (backend)
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.venv
+**/.pytest_cache
+**/.mypy_cache
+
+# Temporary files
+**/tmp
+**/temp
+**/.cache
+
+# Documentation
+**/docs
+
+# Docker files in subdirectories
+**/Dockerfile
+**/.dockerignore

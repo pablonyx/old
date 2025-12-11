@@ -1,0 +1,126 @@
+IDENTIFYING COMMON FAILURE POINTS GUIDE
+========================================
+Time Estimate: 1-2 hours
+
+DATA MINING APPROACH
+--------------------
+# Find error handlers
+grep -r "catch\|error\|fail" --include="*.ts" --include="*.py" | grep -v node_modules
+
+# Find retries (indicates flaky areas)
+grep -r "retry\|attempt\|backoff"
+
+# Find timeouts (performance bottlenecks)
+grep -r "timeout\|deadline" | grep -E "[0-9]+"
+
+# Find TODO/FIXME comments (known issues)
+grep -r "TODO\|FIXME\|HACK\|BUG" --include="*.ts" --include="*.py"
+
+# Find console errors (debugging left in code)
+grep -r "console.error\|logger.error" --include="*.ts" --include="*.py"
+
+ANTI-PATTERNS TO LOOK FOR
+-------------------------
+- Long WebSocket timeouts (>30s) = sync issues
+- Multiple retries = unreliable service
+- Try/catch with empty catch = hidden failures
+- // TODO: fix this = known issues
+- Commented out tests = broken functionality
+- if (environment === 'production') workarounds
+- Race condition comments
+- setInterval without clearInterval
+
+COMMON FAILURE CATEGORIES
+-------------------------
+
+1. AUTHENTICATION FAILURES
+   - Token expiry during long sessions
+   - Session race conditions on parallel requests
+   - Cookie/localStorage sync issues
+   - OAuth redirect loops
+   - Multi-tab session conflicts
+   - Password reset token timing
+
+2. GITHUB SYNC ISSUES
+   - Webhook delivery delays
+   - Merge conflicts on concurrent edits
+   - API rate limiting
+   - Branch protection conflicts
+   - Large file sync timeouts
+   - Permission mismatches
+
+3. REALTIME/WEBSOCKET PROBLEMS
+   - Reconnection storms after network blips
+   - Message ordering issues
+   - Memory leaks from unclosed connections
+   - Event handler duplication
+   - State sync after reconnect
+   - Scaling issues with many connections
+
+4. DEPLOYMENT FAILURES
+   - Build timeouts on large projects
+   - DNS propagation delays
+   - SSL certificate issues
+   - Environment variable misconfigs
+   - Database migration failures
+   - CDN cache invalidation delays
+
+5. DATABASE/STORAGE ISSUES
+   - Connection pool exhaustion
+   - Deadlocks on concurrent updates
+   - Migration rollback failures
+   - Orphaned records
+   - S3 upload timeouts
+   - Cache invalidation bugs
+
+6. UI/FRONTEND FAILURES
+   - React hydration mismatches
+   - Infinite re-render loops
+   - Memory leaks in SPAs
+   - Browser compatibility issues
+   - Mobile gesture conflicts
+   - Async state update warnings
+
+INVESTIGATION TECHNIQUES
+------------------------
+1. Check Error Tracking:
+   - Sentry/Rollbar logs
+   - CloudWatch/Datadog metrics
+   - Application logs
+   - Browser console errors
+
+2. Analyze Patterns:
+   - Time of day correlations
+   - User action sequences
+   - Geographic patterns
+   - Browser/device specific
+
+3. Load Testing Weak Points:
+   - Concurrent user limits
+   - File upload size limits
+   - API rate limits
+   - Database connection limits
+
+FAILURE POINT DOCUMENTATION TEMPLATE
+------------------------------------
+ISSUE: [Brief description]
+FREQUENCY: [How often it occurs]
+IMPACT: [User impact level 1-5]
+SYMPTOMS: [What users see]
+ROOT CAUSE: [Technical reason]
+WORKAROUND: [Temporary fix if any]
+PERMANENT FIX: [Proposed solution]
+TEST COVERAGE: [How to test for this]
+
+QUICK FAILURE CATALOG
+---------------------
+□ Auth: Token expiry, session races
+□ GitHub: Webhook delays, merge conflicts
+□ Realtime: WebSocket reconnection storms
+□ Deploy: Build timeouts, DNS propagation
+□ Database: Connection exhaustion, deadlocks
+□ Storage: Upload timeouts, permission errors
+□ UI: Hydration errors, infinite loops
+□ Mobile: Gesture conflicts, viewport issues
+□ API: Rate limiting, timeout cascades
+□ Third-party: Service outages, API changes

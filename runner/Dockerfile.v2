@@ -1,0 +1,104 @@
+FROM --platform=linux/arm64 debian:bullseye as base
+
+# Set non-interactive installation
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Etc/UTC
+
+# Set default S3 configuration
+ENV S3_BUCKET=keystone-runs-dev
+ENV AWS_REGION=us-west-2
+
+# Backend API configuration (for AI assertions)
+ENV RUNNER_API_KEY=1234567890
+
+# Install dependencies and Chromium for ARM64
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        wget \
+        gnupg \
+        ca-certificates \
+        curl \
+        iproute2 \
+        iputils-ping \
+        net-tools \
+        fonts-liberation \
+        libgbm1 \
+        libu2f-udev \
+        libgtk-3-0 \
+        xvfb \
+        # Install Chromium from Debian repos (no snap!)
+        chromium \
+        chromium-driver && \
+    # Create compatibility symlinks
+    ln -sf /usr/bin/chromium /usr/bin/chromium-browser && \
+    ln -sf /usr/bin/chromium /usr/bin/google-chrome && \
+    ln -sf /usr/bin/chromium /usr/bin/google-chrome-stable && \
+    # Install Node.js 18.x
+    curl -fsSL https://deb.nodesource.com/setup_18.x | bash - && \
+    apt-get install -y nodejs && \
+    # Clean up
+    apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Install pnpm
+RUN npm install -g pnpm@8
+
+# ========================================
+# Stage for v1 runner (legacy)
+# ========================================
+FROM base as runner-v1
+
+WORKDIR /app
+COPY runner/package.json /app/
+COPY runner/agent.js /app/
+COPY runner/index.js /app/
+COPY runner/start.sh /app/
+COPY runner/ctx.js /app/
+COPY runner/utils /app/utils
+COPY runner/handlers /app/handlers
+COPY runner/shared /app/shared
+
+# Install Node dependencies
+RUN npm install && \
+    npm install --no-save rrweb@2.0.0-alpha.11 http-server && \
+    mkdir -p /app/static && \
+    cp node_modules/rrweb/dist/rrweb.min.js /app/static/rrweb.min.js && \
+    chmod +x /app/start.sh
+
+EXPOSE 9222
+CMD ["/app/start.sh"]
+
+# ========================================
+# Stage for v2 runner (new TypeScript)
+# ========================================
+FROM base as runner-v2
+
+WORKDIR /workspace
+
+# Copy monorepo structure for v2
+COPY pnpm-workspace.yaml /workspace/
+COPY package.json /workspace/
+COPY runner-v2 /workspace/runner-v2/
+
+# Install dependencies and build
+RUN cd /workspace && \
+    pnpm install --frozen-lockfile && \
+    cd runner-v2 && \
+    pnpm run build
+
+# Install Playwright browsers
+RUN cd /workspace/runner-v2 && \
+    npx playwright install chromium && \
+    npx playwright install-deps chromium
+
+WORKDIR /workspace/runner-v2
+
+# Expose WebSocket port
+EXPOSE 9222
+
+# Start the v2 runner
+CMD ["node", "dist/start.js"]
+
+# ========================================
+# Final stage selector (default to v1)
+# ========================================
+FROM runner-${RUNNER_VERSION:-v1} as final

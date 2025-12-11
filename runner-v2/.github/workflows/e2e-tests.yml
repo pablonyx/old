@@ -1,0 +1,208 @@
+name: E2E Tests
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      test_suite:
+        description: 'Test suite to run (leave empty for all)'
+        required: false
+        default: ''
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install pnpm
+      uses: pnpm/action-setup@v2
+      with:
+        version: 9
+
+    - name: Get pnpm store directory
+      id: pnpm-cache
+      shell: bash
+      run: |
+        echo "STORE_PATH=$(pnpm store path)" >> $GITHUB_OUTPUT
+
+    - name: Setup pnpm cache
+      uses: actions/cache@v3
+      with:
+        path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+        key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+        restore-keys: |
+          ${{ runner.os }}-pnpm-store-
+
+    - name: Install dependencies
+      run: |
+        cd runner-v2
+        pnpm install --frozen-lockfile
+
+    - name: Build Runner
+      run: |
+        cd runner-v2
+        pnpm build
+
+    - name: Start Runner v2
+      run: |
+        cd runner-v2
+        pnpm start > runner.log 2>&1 &
+        echo $! > runner.pid
+        # Wait for server to be ready
+        timeout 30 bash -c 'until nc -z localhost 9222; do sleep 1; done'
+      env:
+        HEADLESS: true
+        REDIS_URL: redis://localhost:6379
+        RUNNER_VERSION: v2
+        FRAME_FPS: 2
+        ELEMENT_CACHE_MAX_KEYS: 1000
+        LOG_LEVEL: info
+
+    - name: Run E2E Tests
+      id: run-tests
+      run: |
+        cd runner-v2
+        if [ -n "${{ github.event.inputs.test_suite }}" ]; then
+          ./test-runner.mjs ../tests/e2e/${{ github.event.inputs.test_suite }}/*.yaml
+        else
+          ./test-runner.mjs ../tests/e2e/*.yaml
+        fi
+      env:
+        BASE_URL: ${{ secrets.TEST_BASE_URL || 'https://example.com' }}
+        WS_URL: ws://localhost:9222/control
+        TEST_USER: ${{ secrets.TEST_USER }}
+        TEST_PASSWORD: ${{ secrets.TEST_PASSWORD }}
+
+    - name: Stop Runner
+      if: always()
+      run: |
+        if [ -f runner-v2/runner.pid ]; then
+          kill $(cat runner-v2/runner.pid) || true
+        fi
+
+    - name: Upload Runner Logs
+      if: failure()
+      uses: actions/upload-artifact@v3
+      with:
+        name: runner-logs
+        path: runner-v2/runner.log
+
+    - name: Upload Test Artifacts
+      if: failure()
+      uses: actions/upload-artifact@v3
+      with:
+        name: test-artifacts
+        path: |
+          runner-v2/screenshots/
+          runner-v2/videos/
+          runner-v2/logs/
+
+    - name: Comment PR
+      if: github.event_name == 'pull_request' && failure()
+      uses: actions/github-script@v7
+      with:
+        script: |
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: '❌ E2E tests failed. Check the [test artifacts](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details.'
+          })
+
+  test-matrix:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+        test-suite: [auth, checkout, search]
+
+    services:
+      redis:
+        image: redis:7-alpine
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 6379:6379
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install pnpm
+      uses: pnpm/action-setup@v2
+      with:
+        version: 9
+
+    - name: Install dependencies
+      run: |
+        cd runner-v2
+        pnpm install --frozen-lockfile
+
+    - name: Build Runner
+      run: |
+        cd runner-v2
+        pnpm build
+
+    - name: Install Playwright browsers
+      run: |
+        cd runner-v2
+        npx playwright install ${{ matrix.browser }}
+        npx playwright install-deps ${{ matrix.browser }}
+
+    - name: Start Runner v2
+      run: |
+        cd runner-v2
+        pnpm start &
+        timeout 30 bash -c 'until nc -z localhost 9222; do sleep 1; done'
+      env:
+        HEADLESS: true
+        REDIS_URL: redis://localhost:6379
+        RUNNER_VERSION: v2
+        PW_BROWSER: ${{ matrix.browser }}
+
+    - name: Run Test Suite
+      run: |
+        cd runner-v2
+        ./test-runner.mjs ../tests/e2e/${{ matrix.test-suite }}/*.yaml
+      env:
+        BASE_URL: ${{ secrets.TEST_BASE_URL || 'https://example.com' }}
+
+    - name: Upload artifacts
+      if: failure()
+      uses: actions/upload-artifact@v3
+      with:
+        name: test-artifacts-${{ matrix.browser }}-${{ matrix.test-suite }}
+        path: |
+          runner-v2/screenshots/
+          runner-v2/logs/

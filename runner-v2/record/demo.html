@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Runner v2 Recording Demo</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 800px;
+      margin: 50px auto;
+      padding: 20px;
+      background: #f5f5f5;
+    }
+    .demo-section {
+      background: white;
+      border-radius: 8px;
+      padding: 20px;
+      margin-bottom: 20px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+    }
+    h1, h2 {
+      color: #333;
+    }
+    input, select, textarea, button {
+      display: block;
+      margin: 10px 0;
+      padding: 8px 12px;
+      font-size: 16px;
+      border: 1px solid #ccc;
+      border-radius: 4px;
+      min-width: 200px;
+    }
+    button {
+      background: #007bff;
+      color: white;
+      cursor: pointer;
+      border: none;
+    }
+    button:hover {
+      background: #0056b3;
+    }
+    #output {
+      padding: 10px;
+      background: #f8f9fa;
+      border: 1px solid #dee2e6;
+      border-radius: 4px;
+      font-family: monospace;
+      white-space: pre-wrap;
+      min-height: 100px;
+    }
+    .recorder-ignore {
+      background: #ffebee;
+      border: 1px solid #ffcdd2;
+      padding: 10px;
+      margin: 10px 0;
+    }
+    .scrollable {
+      height: 150px;
+      overflow-y: scroll;
+      border: 1px solid #ccc;
+      padding: 10px;
+      background: #fafafa;
+    }
+    #navigation-buttons {
+      display: flex;
+      gap: 10px;
+    }
+    .status {
+      padding: 5px 10px;
+      border-radius: 4px;
+      display: inline-block;
+      margin: 5px 0;
+    }
+    .success { background: #d4edda; color: #155724; }
+    .error { background: #f8d7da; color: #721c24; }
+  </style>
+</head>
+<body>
+  <h1>🎬 Runner v2 Recording Demo</h1>
+
+  <div class="demo-section">
+    <h2>Form Inputs</h2>
+    <input type="text" id="username" placeholder="Username" data-testid="username-input">
+    <input type="email" id="email" placeholder="Email" aria-label="Email Address">
+    <input type="password" id="password" placeholder="Password">
+    <textarea id="comments" placeholder="Enter your comments here..." rows="4"></textarea>
+  </div>
+
+  <div class="demo-section">
+    <h2>Selections & Checkboxes</h2>
+    <select id="country" data-testid="country-select">
+      <option value="">-- Select Country --</option>
+      <option value="us">United States</option>
+      <option value="uk">United Kingdom</option>
+      <option value="ca">Canada</option>
+      <option value="au">Australia</option>
+    </select>
+
+    <label>
+      <input type="checkbox" id="terms"> Accept Terms & Conditions
+    </label>
+
+    <label>
+      <input type="radio" name="plan" value="basic"> Basic Plan
+    </label>
+    <label>
+      <input type="radio" name="plan" value="pro"> Pro Plan
+    </label>
+  </div>
+
+  <div class="demo-section">
+    <h2>Interactive Elements</h2>
+    <button id="submit-btn">Submit Form</button>
+    <button id="clear-btn" data-testid="clear-button">Clear All</button>
+    <a href="#section2" id="anchor-link">Go to Section 2</a>
+
+    <div id="output">Output will appear here...</div>
+  </div>
+
+  <div class="demo-section">
+    <h2>Scrollable Content</h2>
+    <div class="scrollable" id="scroll-container">
+      <p>Scroll down to see more content...</p>
+      <p>Lorem ipsum dolor sit amet, consectetur adipiscing elit.</p>
+      <p>Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.</p>
+      <p>Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris.</p>
+      <p>Duis aute irure dolor in reprehenderit in voluptate velit esse cillum.</p>
+      <p>Excepteur sint occaecat cupidatat non proident, sunt in culpa qui.</p>
+      <p>End of scrollable content.</p>
+    </div>
+  </div>
+
+  <div class="demo-section recorder-ignore">
+    <h2>Ignored Section</h2>
+    <p>Elements in this section have the 'recorder-ignore' class and won't be recorded.</p>
+    <button>This button won't be recorded</button>
+  </div>
+
+  <div class="demo-section" id="section2">
+    <h2>Navigation Test</h2>
+    <div id="navigation-buttons">
+      <button onclick="history.pushState({page: 1}, 'Page 1', '#page1')">Page 1 (pushState)</button>
+      <button onclick="history.replaceState({page: 2}, 'Page 2', '#page2')">Page 2 (replaceState)</button>
+      <button onclick="window.location.hash = '#page3'">Page 3 (hash)</button>
+    </div>
+    <div id="page-status" class="status">Current: <span id="current-page">Home</span></div>
+  </div>
+
+  <script>
+    // Handle form interactions
+    document.getElementById('submit-btn').addEventListener('click', () => {
+      const username = document.getElementById('username').value;
+      const email = document.getElementById('email').value;
+      const country = document.getElementById('country').value;
+      const terms = document.getElementById('terms').checked;
+
+      const output = document.getElementById('output');
+      output.textContent = `Form Submitted:\n` +
+        `Username: ${username}\n` +
+        `Email: ${email}\n` +
+        `Country: ${country}\n` +
+        `Terms Accepted: ${terms}`;
+
+      output.className = username && email ? 'success' : 'error';
+    });
+
+    document.getElementById('clear-btn').addEventListener('click', () => {
+      document.getElementById('username').value = '';
+      document.getElementById('email').value = '';
+      document.getElementById('password').value = '';
+      document.getElementById('comments').value = '';
+      document.getElementById('country').value = '';
+      document.getElementById('terms').checked = false;
+      document.getElementById('output').textContent = 'Form cleared!';
+      document.getElementById('output').className = '';
+    });
+
+    // Handle navigation
+    window.addEventListener('popstate', updatePageStatus);
+    window.addEventListener('hashchange', updatePageStatus);
+
+    function updatePageStatus() {
+      const hash = window.location.hash;
+      const pageSpan = document.getElementById('current-page');
+      pageSpan.textContent = hash || 'Home';
+    }
+
+    // Log interactions for debugging
+    document.addEventListener('click', (e) => {
+      if (e.target.tagName === 'BUTTON' || e.target.tagName === 'A') {
+        console.log('Click:', e.target.textContent?.trim());
+      }
+    });
+  </script>
+</body>
+</html>

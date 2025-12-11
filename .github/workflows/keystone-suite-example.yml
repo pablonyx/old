@@ -1,0 +1,75 @@
+name: E2E Tests with Keystone
+
+on:
+  push:
+    branches: [ main, staging ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  deploy-staging:
+    runs-on: ubuntu-latest
+    outputs:
+      staging_url: ${{ steps.deploy.outputs.url }}
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Deploy to Staging
+        id: deploy
+        run: |
+          # Your deployment logic here
+          # This is just an example - replace with your actual deployment process
+          echo "Deploying to staging..."
+
+          # For this example, we'll use a static URL
+          # In reality, this would come from your deployment process
+          STAGING_URL="https://staging.example.com"
+          echo "url=$STAGING_URL" >> $GITHUB_OUTPUT
+
+  run-e2e-tests:
+    needs: deploy-staging
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Run Keystone Test Suite
+        uses: ./.github/actions/keystone-suite-runner
+        with:
+          api_key: ${{ secrets.KEYSTONE_API_KEY }}
+          suite_id: ${{ vars.KEYSTONE_SUITE_ID }}
+          base_url: ${{ needs.deploy-staging.outputs.staging_url }}
+          wait_timeout: 600  # 10 minutes
+
+      - name: Comment PR with Results
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v6
+        with:
+          script: |
+            const suiteRunId = '${{ steps.run-e2e-tests.outputs.suite_run_id }}';
+            const status = '${{ steps.run-e2e-tests.outputs.status }}';
+            const passed = '${{ steps.run-e2e-tests.outputs.passed_tests }}';
+            const failed = '${{ steps.run-e2e-tests.outputs.failed_tests }}';
+            const runUrl = '${{ steps.run-e2e-tests.outputs.run_url }}';
+
+            const icon = failed === '0' ? '✅' : '❌';
+            const statusEmoji = status === 'completed' ? '🎉' : '⚠️';
+
+            const comment = `## ${icon} Keystone E2E Test Results
+
+            ${statusEmoji} **Status:** ${status}
+            ✅ **Passed:** ${passed}
+            ❌ **Failed:** ${failed}
+
+            🔗 [View detailed results](${runUrl})
+
+            ---
+            <sub>Suite Run ID: ${suiteRunId}</sub>`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: comment
+            });

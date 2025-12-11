@@ -1,0 +1,71 @@
+name: Smoke Test
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Setup Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+
+    - name: Install pnpm
+      uses: pnpm/action-setup@v2
+      with:
+        version: 9
+
+    - name: Install dependencies
+      run: |
+        cd runner-v2
+        pnpm install --frozen-lockfile
+
+    - name: Build Runner
+      run: |
+        cd runner-v2
+        pnpm build
+
+    - name: Run Smoke Test
+      run: |
+        cd runner-v2
+        # Start runner
+        pnpm start &
+        RUNNER_PID=$!
+
+        # Wait for server
+        sleep 5
+
+        # Create simple smoke test
+        cat > smoke-test.yaml << 'EOF'
+        - verb: GOTO
+          args:
+            url: "https://example.com"
+
+        - verb: PAGE_CHECK
+          args:
+            checks:
+              title:
+                contains: "Example"
+              status: 200
+
+        - verb: AI_ASSERTION
+          args:
+            assertion: "The page loaded successfully"
+        EOF
+
+        # Run test
+        ./test-runner.mjs smoke-test.yaml
+
+        # Stop runner
+        kill $RUNNER_PID
+      env:
+        HEADLESS: true
+        RUNNER_VERSION: v2

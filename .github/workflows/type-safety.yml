@@ -1,0 +1,45 @@
+name: Type Safety Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'backend/**/*.py'
+      - 'pyproject.toml'
+      - '.github/workflows/type-safety.yml'
+  push:
+    branches: [ main ]
+    paths:
+      - 'backend/**/*.py'
+
+jobs:
+  mypy:
+    runs-on: ubuntu-latest
+    name: Type Check (mypy)
+
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+
+    - name: Cache pip dependencies
+      uses: actions/cache@v3
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles('backend/requirements.txt') }}
+        restore-keys: |
+          ${{ runner.os }}-pip-
+
+    - name: Install dependencies
+      run: |
+        cd backend
+        pip install -r requirements.txt
+        pip install mypy types-requests types-redis types-croniter
+
+    - name: Run mypy
+      run: |
+        cd backend
+        mypy . --show-error-codes

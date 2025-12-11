@@ -1,0 +1,20 @@
+{
+  "name": "keystone-runner",
+  "version": "0.1.0",
+  "description": "Keystone runner agent for browser automation",
+  "main": "agent.js",
+  "type": "module",
+  "scripts": {
+    "start": "node agent.js",
+    "test": "node test_plugin.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.474.0",
+    "@sentry/node": "^9.40.0",
+    "node-fetch": "^3.3.0",
+    "puppeteer-core": "^19.7.0",
+    "rrweb": "2.0.0-alpha.11",
+    "rrweb-snapshot": "2.0.0-alpha.11",
+    "ws": "^8.13.0"
+  }
+}

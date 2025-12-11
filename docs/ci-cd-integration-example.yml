@@ -1,0 +1,191 @@
+# Example GitHub Actions workflow for Keystone CI/CD integration
+name: Run E2E Tests with Keystone
+
+on:
+  pull_request:
+    branches: [ main, develop ]
+  push:
+    branches: [ main ]
+
+jobs:
+  e2e-tests:
+    name: Run Keystone Test Suite
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy preview environment
+        id: deploy
+        run: |
+          # Deploy your app to a preview environment
+          # This is just an example - replace with your actual deployment
+          echo "PREVIEW_URL=https://pr-${{ github.event.pull_request.number }}.preview.example.com" >> $GITHUB_OUTPUT
+
+      - name: Trigger Keystone Suite Run
+        id: trigger
+        env:
+          KEYSTONE_API_KEY: ${{ secrets.KEYSTONE_API_KEY }}
+          KEYSTONE_SUITE_ID: ${{ vars.KEYSTONE_SUITE_ID }}
+        run: |
+          # Trigger the suite run
+          RESPONSE=$(curl -s -X POST \
+            "https://api.keystone.dev/api/v1/suites/${KEYSTONE_SUITE_ID}/ci/trigger" \
+            -H "X-API-Key: ${KEYSTONE_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -d '{
+              "base_url": "${{ steps.deploy.outputs.PREVIEW_URL }}",
+              "ci_run_id": "${{ github.run_id }}",
+              "branch": "${{ github.head_ref || github.ref_name }}",
+              "commit": "${{ github.sha }}"
+            }')
+
+          # Extract suite run ID
+          SUITE_RUN_ID=$(echo $RESPONSE | jq -r '.suite_run_id')
+          echo "SUITE_RUN_ID=$SUITE_RUN_ID" >> $GITHUB_OUTPUT
+
+          # Show initial response
+          echo "Suite run triggered: $SUITE_RUN_ID"
+          echo $RESPONSE | jq '.'
+
+      - name: Poll for Test Results
+        env:
+          KEYSTONE_API_KEY: ${{ secrets.KEYSTONE_API_KEY }}
+          SUITE_RUN_ID: ${{ steps.trigger.outputs.SUITE_RUN_ID }}
+        run: |
+          # Poll for up to 10 minutes (60 polls x 10 seconds)
+          MAX_POLLS=60
+          POLL_INTERVAL=10
+
+          for i in $(seq 1 $MAX_POLLS); do
+            echo "Poll $i/$MAX_POLLS..."
+
+            # Get status
+            RESPONSE=$(curl -s -X GET \
+              "https://api.keystone.dev/api/v1/suites/ci/${SUITE_RUN_ID}/status" \
+              -H "X-API-Key: ${KEYSTONE_API_KEY}")
+
+            STATUS=$(echo $RESPONSE | jq -r '.status')
+            TOTAL=$(echo $RESPONSE | jq -r '.total_tests')
+            PASSED=$(echo $RESPONSE | jq -r '.passed_tests')
+            FAILED=$(echo $RESPONSE | jq -r '.failed_tests')
+
+            echo "Status: $STATUS | Total: $TOTAL | Passed: $PASSED | Failed: $FAILED"
+
+            # Check if complete
+            if [[ "$STATUS" == "completed" ]] || [[ "$STATUS" == "failed" ]] || [[ "$STATUS" == "aborted" ]]; then
+              echo "Suite run finished with status: $STATUS"
+
+              # Show detailed results
+              echo $RESPONSE | jq '.tests[] | {name: .test_name, status: .status, duration: .duration_ms}'
+
+              # Save results for later steps
+              echo "FINAL_STATUS=$STATUS" >> $GITHUB_ENV
+              echo "TESTS_PASSED=$PASSED" >> $GITHUB_ENV
+              echo "TESTS_FAILED=$FAILED" >> $GITHUB_ENV
+              echo "RUN_URL=$(echo $RESPONSE | jq -r '.run_url')" >> $GITHUB_ENV
+
+              # Exit with appropriate code
+              if [[ "$FAILED" -gt 0 ]]; then
+                exit 1
+              else
+                exit 0
+              fi
+            fi
+
+            sleep $POLL_INTERVAL
+          done
+
+          echo "Polling timeout reached!"
+          exit 1
+
+      - name: Post Results to PR
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const status = process.env.FINAL_STATUS || 'timeout';
+            const passed = process.env.TESTS_PASSED || '0';
+            const failed = process.env.TESTS_FAILED || '0';
+            const runUrl = process.env.RUN_URL || '';
+
+            const emoji = failed === '0' ? '✅' : '❌';
+            const message = `${emoji} **Keystone E2E Tests**: ${passed} passed, ${failed} failed
+
+            Status: \`${status}\`
+            ${runUrl ? `[View detailed results](${runUrl})` : ''}`;
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: message
+            });
+
+  # Alternative: Using SSE streaming for real-time updates
+  e2e-tests-streaming:
+    name: Run Tests with Streaming
+    runs-on: ubuntu-latest
+    if: false  # Enable this job to use streaming instead
+
+    steps:
+      - name: Run Tests with Real-time Updates
+        env:
+          KEYSTONE_API_KEY: ${{ secrets.KEYSTONE_API_KEY }}
+          KEYSTONE_SUITE_ID: ${{ vars.KEYSTONE_SUITE_ID }}
+        run: |
+          # Install dependencies
+          pip install requests sseclient-py
+
+          # Create Python script for streaming
+          cat > stream_tests.py << 'EOF'
+          import sys
+          import json
+          import requests
+          from sseclient import SSEClient
+
+          api_key = sys.argv[1]
+          suite_id = sys.argv[2]
+          base_url = sys.argv[3]
+
+          # Trigger suite run
+          trigger_response = requests.post(
+              f"https://api.keystone.dev/api/v1/suites/{suite_id}/ci/trigger",
+              headers={"X-API-Key": api_key},
+              json={
+                  "base_url": base_url,
+                  "ci_run_id": "${{ github.run_id }}",
+                  "branch": "${{ github.head_ref || github.ref_name }}",
+                  "commit": "${{ github.sha }}"
+              }
+          )
+          trigger_response.raise_for_status()
+
+          suite_run_id = trigger_response.json()["suite_run_id"]
+          print(f"Suite run triggered: {suite_run_id}")
+
+          # Stream results
+          stream_url = f"https://api.keystone.dev/api/v1/suites/ci/{suite_run_id}/stream"
+          messages = SSEClient(stream_url, headers={"X-API-Key": api_key})
+
+          failed_tests = 0
+          for msg in messages:
+              if msg.data:
+                  event = json.loads(msg.data)
+                  print(f"Event: {event}")
+
+                  if event.get("event") == "test_update":
+                      status = "✅" if event["status"] == "completed" else "❌"
+                      print(f"{status} {event['test_name']}: {event['status']} ({event['duration_ms']}ms)")
+
+                      if event["status"] == "failed":
+                          failed_tests += 1
+
+                  elif event.get("event") == "complete":
+                      print(f"\nTests complete! Failed: {failed_tests}")
+                      sys.exit(1 if failed_tests > 0 else 0)
+          EOF
+
+          # Run the streaming script
+          python stream_tests.py "$KEYSTONE_API_KEY" "$KEYSTONE_SUITE_ID" "https://staging.example.com"

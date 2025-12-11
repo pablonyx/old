@@ -1,0 +1,104 @@
+name: Worker Health Check
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'  # Every 15 minutes
+  workflow_dispatch:
+
+env:
+  AWS_REGION: us-west-1
+
+jobs:
+  health-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Check Worker Health
+        id: health
+        run: |
+          UNHEALTHY=false
+
+          for service in celery-runs-worker celery-suite-runs-worker; do
+            echo "Checking $service..."
+
+            # Get service status
+            STATUS=$(aws ecs describe-services \
+              --cluster keystone-cluster \
+              --services $service \
+              --region ${{ env.AWS_REGION }} \
+              --query 'services[0].{desired: desiredCount, running: runningCount, pending: pendingCount}' \
+              --output json)
+
+            DESIRED=$(echo $STATUS | jq -r '.desired')
+            RUNNING=$(echo $STATUS | jq -r '.running')
+
+            if [ "$RUNNING" -lt "$DESIRED" ]; then
+              echo "⚠️  $service unhealthy: $RUNNING/$DESIRED running"
+              UNHEALTHY=true
+
+              # Get recent events
+              aws ecs describe-services \
+                --cluster keystone-cluster \
+                --services $service \
+                --region ${{ env.AWS_REGION }} \
+                --query 'services[0].events[0:3]' \
+                --output table
+            else
+              echo "✅ $service healthy: $RUNNING/$DESIRED running"
+            fi
+          done
+
+          echo "unhealthy=$UNHEALTHY" >> $GITHUB_OUTPUT
+
+      - name: Auto-remediate if needed
+        if: steps.health.outputs.unhealthy == 'true'
+        run: |
+          echo "🔧 Attempting auto-remediation..."
+
+          # Check CloudWatch logs for errors
+          aws logs tail /ecs/celery-workers --since 30m --region ${{ env.AWS_REGION }} | tail -50
+
+          # Force service refresh
+          for service in celery-runs-worker celery-suite-runs-worker; do
+            RUNNING=$(aws ecs describe-services \
+              --cluster keystone-cluster \
+              --services $service \
+              --region ${{ env.AWS_REGION }} \
+              --query 'services[0].runningCount' \
+              --output text)
+
+            if [ "$RUNNING" -eq "0" ]; then
+              echo "🔄 Forcing $service deployment..."
+              aws ecs update-service \
+                --cluster keystone-cluster \
+                --service $service \
+                --force-new-deployment \
+                --region ${{ env.AWS_REGION }}
+            fi
+          done
+
+      - name: Send Alert
+        if: steps.health.outputs.unhealthy == 'true'
+        env:
+          SLACK_WEBHOOK: ${{ secrets.SLACK_WEBHOOK }}
+        run: |
+          if [ ! -z "$SLACK_WEBHOOK" ]; then
+            curl -X POST $SLACK_WEBHOOK \
+              -H 'Content-type: application/json' \
+              --data '{
+                "text": "⚠️ Worker Health Check Failed",
+                "attachments": [{
+                  "color": "warning",
+                  "fields": [
+                    {"title": "Status", "value": "Workers unhealthy, attempting auto-recovery", "short": false},
+                    {"title": "Action", "value": "Check CloudWatch logs for details", "short": false}
+                  ]
+                }]
+              }'
+          fi

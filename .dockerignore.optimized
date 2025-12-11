@@ -1,0 +1,103 @@
+# OPTIMIZED .dockerignore for fastest builds
+# This aggressively excludes everything not needed for production
+
+# Version control
+.git
+.gitignore
+.github
+
+# Node modules and build artifacts (massive size reduction)
+**/node_modules
+**/.pnpm-store
+**/dist
+**/build
+**/.next
+**/out
+frontend/
+cli/
+packages/
+stagehand/
+
+# Python artifacts
+**/__pycache__
+**/*.pyc
+**/*.pyo
+**/.venv
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+**/htmlcov
+**/.coverage
+**/poetry.lock
+**/pyproject.toml
+
+# Development and test files
+**/*.test.*
+**/*.spec.*
+**/__tests__
+**/tests
+**/test_*
+**/coverage
+**/.nyc_output
+**/*.log
+**/*.pid
+**/.env
+**/.env.*
+!**/.env.example
+
+# Documentation
+**/docs
+**/*.md
+!**/README.md
+LICENSE
+CONTRIBUTING.*
+
+# IDE and OS files
+**/.vscode
+**/.idea
+**/*.swp
+**/*.swo
+**/.DS_Store
+**/Thumbs.db
+
+# Temporary files
+**/tmp
+**/temp
+**/.cache
+**/logs
+**/*.bak
+**/*.tmp
+**/*.temp
+
+# Docker related (avoid recursive builds)
+**/Dockerfile*
+**/.dockerignore
+docker-compose*.yml
+
+# Scripts and CI/CD (not needed in container)
+scripts/
+.github/
+Makefile
+*.sh
+
+# Large binary files
+**/*.exe
+**/*.dll
+**/*.so
+**/*.dylib
+**/*.zip
+**/*.tar.gz
+**/*.rar
+
+# Specific exclusions for our project
+ecs/
+migrations/alembic/versions/*.pyc
+backend/docs/
+backend/tests/
+runner/tests/
+runner-v2/tests/
+runner-v2/examples/
+shared/steps/examples/
+spec/examples/
+
+# Keep only essential files by using .dockerignore in subdirectories

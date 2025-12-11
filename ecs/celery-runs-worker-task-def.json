@@ -1,0 +1,49 @@
+{
+  "family": "celery-runs-worker",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["EC2", "FARGATE"],
+  "cpu": "1024",
+  "memory": "2048",
+  "executionRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+  "taskRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "celery-worker",
+      "image": "157466816238.dkr.ecr.us-west-1.amazonaws.com/celery-worker:latest",
+      "command": [
+        "celery", "-A", "backend.app.tasks",
+        "worker", "-Q", "runs,maintenance", "-l", "info",
+        "-c", "4", "--max-tasks-per-child", "50"
+      ],
+      "environment": [
+        {"name": "PYTHONPATH", "value": "/app"},
+        {"name": "AWS_DEFAULT_REGION", "value": "us-west-1"},
+        {"name": "AWS_REGION", "value": "us-west-1"},
+        {"name": "S3_BUCKET", "value": "keystone-runs-prod"},
+        {"name": "RUNNER_IMAGE", "value": "157466816238.dkr.ecr.us-west-1.amazonaws.com/runner:latest"},
+        {"name": "CONTAINER_MODE", "value": "ecs"},
+        {"name": "DATABASE_URL", "value": "postgresql://postgres:w6gnVSKUoc9xpK43a3Fo@keystone-postgres.cvucye2o8c87.us-west-1.rds.amazonaws.com:5432/keystone"},
+        {"name": "REDIS_URL", "value": "redis://keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com:6379/0"},
+        {"name": "CELERY_BROKER_URL", "value": "redis://keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com:6379/0"},
+        {"name": "CELERY_RESULT_BACKEND", "value": "redis://keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com:6379/0"},
+        {"name": "CLUSTER", "value": "keystone-cluster"},
+        {"name": "FARGATE_SUBNET", "value": "subnet-0f5c7b0f3323a5bf2"},
+        {"name": "FARGATE_SG", "value": "sg-0ef1e80c90827cd68"},
+        {"name": "APP_URL", "value": "https://app.withkeystone.com"},
+        {"name": "BACKEND_URL", "value": "https://api.withkeystone.com"},
+        {"name": "API_PUBLIC_HOST", "value": "api.withkeystone.com"},
+        {"name": "FRONTEND_ORIGIN", "value": "https://app.withkeystone.com"}
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/celery-workers",
+          "awslogs-region": "us-west-1",
+          "awslogs-stream-prefix": "runs",
+          "awslogs-create-group": "true"
+        }
+      },
+      "essential": true
+    }
+  ]
+}

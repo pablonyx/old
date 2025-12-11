@@ -1,0 +1,66 @@
+# Multi-stage build for Runner v2 - Optimized for ARM64
+# Stage 1: Dependencies
+FROM node:18-slim as dependencies
+
+WORKDIR /deps
+
+# Install pnpm
+RUN npm install -g pnpm@9
+
+# Copy dependency files only
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY runner-v2/package.json ./runner-v2/
+
+# Install dependencies (cached when unchanged)
+RUN pnpm install --frozen-lockfile --filter runner-v2...
+
+# Stage 2: Builder
+FROM node:18-slim as builder
+
+WORKDIR /app
+
+# Install pnpm
+RUN npm install -g pnpm@9
+
+# Copy dependencies
+COPY --from=dependencies /deps/node_modules ./node_modules
+COPY --from=dependencies /deps/runner-v2/node_modules ./runner-v2/node_modules
+
+# Copy source for building
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY runner-v2 ./runner-v2/
+
+# Build TypeScript
+RUN cd runner-v2 && pnpm run build && \
+    mkdir -p dist/utils && cp utils/canvasSpoof.js dist/utils/
+
+# Stage 3: Runtime (minimal)
+FROM node:18-slim as runtime
+
+# Install only runtime dependencies for Playwright
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    wget ca-certificates fonts-liberation \
+    libasound2 libatk-bridge2.0-0 libatk1.0-0 \
+    libcups2 libdbus-1-3 libdrm2 libgbm1 \
+    libgtk-3-0 libnspr4 libnss3 libx11-6 \
+    libxcomposite1 libxdamage1 libxrandr2 \
+    xdg-utils \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app/runner-v2
+
+# Copy built application
+COPY --from=builder /app/runner-v2/dist ./dist
+COPY --from=builder /app/runner-v2/node_modules ./node_modules
+COPY --from=builder /app/runner-v2/package.json ./
+
+# Install Playwright browsers
+RUN npx playwright install chromium
+
+# Environment
+ENV CONTAINER=true
+ENV HEADLESS=true
+
+EXPOSE 9222
+
+CMD ["node", "dist/start.js"]

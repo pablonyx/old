@@ -1,0 +1,129 @@
+name: Rollback Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      component:
+        description: 'Component to rollback'
+        required: true
+        type: choice
+        options:
+          - api
+          - runners
+          - workers
+          - all
+      target_sha:
+        description: 'Git SHA to rollback to (leave empty for previous)'
+        required: false
+
+env:
+  AWS_REGION: us-west-1
+  ECR_REGISTRY: 157466816238.dkr.ecr.us-west-1.amazonaws.com
+
+jobs:
+  rollback:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.target_sha || github.sha }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Determine rollback target
+        id: target
+        run: |
+          if [ -z "${{ github.event.inputs.target_sha }}" ]; then
+            # Get the previous deployment SHA from ECR
+            SHA=$(aws ecr describe-images \
+              --repository-name keystone-api \
+              --query 'sort_by(imageDetails,& imagePushedAt)[-2].imageTags[?contains(@, `sha`) == `true`]' \
+              --output text \
+              --region ${{ env.AWS_REGION }} | head -1)
+            echo "target_sha=${SHA}" >> $GITHUB_OUTPUT
+          else
+            echo "target_sha=${{ github.event.inputs.target_sha }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Rollback API
+        if: contains(github.event.inputs.component, 'api') || github.event.inputs.component == 'all'
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST_PROD }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          echo "🔄 Rolling back API to ${{ steps.target.outputs.target_sha }}..."
+
+          echo "$SSH_KEY" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+
+          ssh -o StrictHostKeyChecking=no -i /tmp/deploy_key ec2-user@$EC2_HOST << EOF
+            set -e
+
+            # Rollback database if needed
+            echo "⚠️  Database rollback must be done manually if needed"
+
+            # Pull and run previous image
+            aws ecr get-login-password --region us-west-1 | docker login --username AWS --password-stdin ${{ env.ECR_REGISTRY }}
+            docker pull ${{ env.ECR_REGISTRY }}/keystone-api:${{ steps.target.outputs.target_sha }}
+
+            docker stop keystone-api || true
+            docker rm keystone-api || true
+
+            docker run -d \
+              --name keystone-api \
+              --restart unless-stopped \
+              -p 8000:8000 \
+              --env-file /home/ec2-user/platform/.env.production \
+              -v /home/ec2-user/platform/logs:/app/logs \
+              ${{ env.ECR_REGISTRY }}/keystone-api:${{ steps.target.outputs.target_sha }}
+          EOF
+
+          rm /tmp/deploy_key
+
+      - name: Rollback Runners
+        if: contains(github.event.inputs.component, 'runners') || github.event.inputs.component == 'all'
+        run: |
+          echo "🔄 Rolling back runners to previous task definition..."
+
+          # Get previous task definition
+          PREV_REVISION=$(aws ecs describe-task-definition \
+            --task-definition test-runner \
+            --query 'taskDefinition.revision' \
+            --output text \
+            --region ${{ env.AWS_REGION }})
+
+          # Rollback to previous revision
+          aws ecs register-task-definition \
+            --cli-input-json "$(aws ecs describe-task-definition \
+              --task-definition test-runner:$((PREV_REVISION - 1)) \
+              --query taskDefinition \
+              --region ${{ env.AWS_REGION }})" \
+            --region ${{ env.AWS_REGION }}
+
+          # Manage warm pool with rollback
+          python3 scripts/manage_warm_pool.py
+
+      - name: Rollback Workers
+        if: contains(github.event.inputs.component, 'workers') || github.event.inputs.component == 'all'
+        run: |
+          echo "🔄 Rolling back workers..."
+
+          # Update services to use previous image
+          for service in celery-runs-worker celery-suite-runs-worker; do
+            aws ecs update-service \
+              --cluster keystone-cluster \
+              --service $service \
+              --task-definition $(aws ecs describe-service \
+                --cluster keystone-cluster \
+                --service $service \
+                --query 'service.taskDefinition' \
+                --output text \
+                --region ${{ env.AWS_REGION }} | sed 's/:.*/:$(($(aws ecs describe-service --cluster keystone-cluster --service '$service' --query "service.taskDefinition" --output text --region '${{ env.AWS_REGION }}' | cut -d: -f2) - 1))/') \
+              --force-new-deployment \
+              --region ${{ env.AWS_REGION }}
+          done

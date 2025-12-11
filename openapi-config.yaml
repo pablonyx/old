@@ -1,0 +1,12 @@
+generatorName: typescript-fetch
+output: frontend/src/generated
+additionalProperties:
+  npmName: "@generated"
+  supportsES6: true
+  withInterfaces: true              # generates XxxApiInterface
+  useSingleRequestParameter: true
+  modelPropertyNaming: original     # snake_case stays snake_case unless aliased
+  supportsMultipart: true           # nicer file‑upload helpers
+  typescriptThreePlus: true
+  enumPropertyNaming: PascalCase
+  prependFormOrBodyParameters: true

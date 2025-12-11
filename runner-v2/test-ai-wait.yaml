@@ -1,0 +1,66 @@
+name: AI Wait Test Examples
+description: Test cases demonstrating the AI-powered wait functionality
+
+steps:
+  # Example 1: Wait for content generation
+  - type: NAVIGATE
+    url: "https://example.com/ai-generator"
+
+  - type: TYPE
+    targetDescription: "prompt input field"
+    value: "Generate a summary of climate change"
+
+  - type: CLICK
+    targetDescription: "Generate button"
+
+  - type: WAIT
+    useAi: true
+    condition: "Wait until the AI-generated content appears in the results section and generation is complete"
+    duration: 30000  # Max 30 seconds
+
+  # Example 2: Wait for file upload completion
+  - type: NAVIGATE
+    url: "https://example.com/upload"
+
+  - type: FILE_UPLOAD
+    targetDescription: "file upload input"
+    files: ["test-file.pdf"]
+
+  - type: WAIT
+    useAi: true
+    condition: "Wait for the file upload progress bar to complete and success message to appear"
+    duration: 60000  # Max 60 seconds
+
+  # Example 3: Wait for async search results
+  - type: NAVIGATE
+    url: "https://example.com/search"
+
+  - type: TYPE
+    targetDescription: "search input"
+    value: "artificial intelligence"
+
+  - type: CLICK
+    targetDescription: "Search button"
+
+  - type: WAIT
+    useAi: true
+    condition: "Wait until search results are loaded and at least 5 results are visible on the page"
+    duration: 20000  # Max 20 seconds
+
+  # Example 4: Wait for animation to complete
+  - type: CLICK
+    targetDescription: "Expand details button"
+
+  - type: WAIT
+    useAi: true
+    condition: "Wait for the accordion animation to complete and all content to be fully visible"
+    duration: 5000  # Max 5 seconds
+
+  # Example 5: Wait for data refresh
+  - type: CLICK
+    targetDescription: "Refresh data button"
+
+  - type: WAIT
+    useAi: true
+    condition: "Wait for the loading spinner to disappear and fresh data to be displayed in the table"
+    duration: 15000  # Max 15 seconds

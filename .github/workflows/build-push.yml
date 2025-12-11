@@ -1,0 +1,92 @@
+name: Build and Push Docker Image
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: 'Name of the image to build'
+        required: true
+        type: string
+      dockerfile:
+        description: 'Path to Dockerfile'
+        required: true
+        type: string
+      context:
+        description: 'Build context path'
+        required: true
+        type: string
+    secrets:
+      AWS_ACCESS_KEY_ID:
+        required: true
+      AWS_SECRET_ACCESS_KEY:
+        required: true
+      REDIS_URL:
+        required: true
+
+jobs:
+  build:
+    name: Build and Push ${{ inputs.image_name }}
+    runs-on: [self-hosted, linux, ARM64]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-west-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Docker image
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: |
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg BUILDKIT_INLINE_CACHE=1 \
+            --cache-to=type=registry,ref=$ECR_REGISTRY/$IMAGE_NAME:buildcache,mode=max \
+            --cache-from=type=registry,ref=$ECR_REGISTRY/$IMAGE_NAME:buildcache \
+            -t $ECR_REGISTRY/$IMAGE_NAME:${{ github.sha }} \
+            -t $ECR_REGISTRY/$IMAGE_NAME:latest \
+            -f ${{ inputs.dockerfile }} \
+            ${{ inputs.context }} \
+            --push
+
+      - name: Get image digest
+        id: image-digest
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: |
+          DIGEST=$(aws ecr describe-images \
+            --repository-name $IMAGE_NAME \
+            --image-ids imageTag=${{ github.sha }} \
+            --query 'imageDetails[0].imageDigest' \
+            --output text)
+          echo "digest=$DIGEST" >> $GITHUB_OUTPUT
+
+      - name: Write digest to Redis
+        if: inputs.image_name == 'runner' || inputs.image_name == 'test-runner'
+        env:
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          IMAGE_NAME: ${{ inputs.image_name }}
+          IMAGE_DIGEST: ${{ steps.image-digest.outputs.digest }}
+        run: |
+          # Install redis-cli if not available
+          if ! command -v redis-cli &> /dev/null; then
+            sudo apt-get update && sudo apt-get install -y redis-tools
+          fi
+
+          # Write the digest with 1 hour TTL
+          redis-cli -u "$REDIS_URL" setex next_runner_digest 3600 "$IMAGE_NAME@$IMAGE_DIGEST"
+          echo "Updated next_runner_digest to $IMAGE_NAME@$IMAGE_DIGEST"

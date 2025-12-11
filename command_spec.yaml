@@ -1,0 +1,66 @@
+version: 1
+
+CLICK:
+  fields:
+    targetDescription: {type: string}
+    pressEnter:       {type: boolean, default: false}
+  compile:
+    - {type: click,   selector: "$targetDescription"}
+    - when: pressEnter
+      do: {type: keyboard, key: "Enter"}
+
+TYPE:
+  fields:
+    targetDescription: {type: string}
+    value:             {type: string}
+    pressEnter:        {type: boolean, default: false}
+  compile:
+    - {type: type, selector: "$targetDescription", text: "$value"}
+    - when: pressEnter
+      do: {type: keyboard, key: "Enter"}
+
+NAVIGATE:
+  fields:
+    url: {type: string}
+  compile:
+    - {type: goto, url: "$url"}
+
+WAIT_FOR_URL:
+  fields:
+    pattern:     {type: string}
+    matcherType: {type: enum(GLOB,REGEX), default: GLOB}
+    timeout:     {type: number, default: 10000}
+  compile:
+    - {type: wait_for_url, pattern: "$pattern", matcherType: "$matcherType", timeout: "$timeout"}
+
+ELEMENT_CHECK:
+  fields:
+    targetDescription: {type: string}
+    assertionType:     {type: enum(ELEMENT_TEXT,ELEMENT_ATTRIBUTE,ELEMENT_STATE,EXISTS)}
+    expectedValue:     {type: string, optional: true}
+    attributeName:     {type: string, optional: true}
+    elementState:      {type: enum(visible,enabled,editable), optional: true}
+  compile:
+    - {type: element_check, selector: "$targetDescription", assertionType: "$assertionType",
+       expectedValue: "$expectedValue", attributeName: "$attributeName", elementState: "$elementState"}
+
+AI_ASSERTION:
+  fields:
+    assertion:   {type: string, ui: textarea}
+    contextType: {type: enum(TEXT,MULTIMODAL), default: TEXT}
+  compile:
+    - {type: ai_assert, assertion: "$assertion", contextType: "$contextType"}
+
+PAGE_CHECK:
+  fields:
+    value:         {type: string}
+    caseSensitive: {type: boolean, default: false}
+  compile:
+    - {type: page_check, assertionType: "CONTENT", value: "$value", caseSensitive: "$caseSensitive"}
+
+JS_ASSERT:
+  fields:
+    code:            {type: string}
+    targetDescription: {type: string, optional: true}
+  compile:
+    - {type: js_assert, code: "$code", selector: "$targetDescription"}

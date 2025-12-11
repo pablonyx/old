@@ -1,0 +1,84 @@
+name: Cleanup EC2 Disk Space
+
+on:
+  workflow_dispatch:
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cleanup EC2 Disk
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST_PROD }}
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          echo "$SSH_KEY" > /tmp/deploy_key
+          chmod 600 /tmp/deploy_key
+
+          # Create cleanup script
+          cat > /tmp/cleanup.sh << 'EOF'
+          #!/bin/bash
+          set -e
+
+          echo "🧹 Starting EC2 disk cleanup..."
+
+          # Check current disk usage
+          echo "📊 Current disk usage:"
+          df -h
+
+          # 1. Clean up Docker system (remove unused containers, images, volumes)
+          echo "🐳 Cleaning Docker system..."
+          docker system prune -af --volumes || true
+          docker image prune -af || true
+          docker container prune -f || true
+          docker volume prune -f || true
+
+          # 2. Remove old Docker containers and images
+          echo "🗑️ Removing old containers and images..."
+          docker ps -a | grep -E "(Exited|Dead)" | awk '{print $1}' | xargs -r docker rm -f || true
+          docker images | grep "<none>" | awk '{print $3}' | xargs -r docker rmi -f || true
+
+          # 3. Remove old Docker logs
+          echo "📝 Cleaning Docker logs..."
+          sudo find /var/lib/docker/containers/ -name "*.log" -type f -exec truncate -s 0 {} \; || true
+
+          # 4. Clean package manager cache
+          echo "📦 Cleaning package cache..."
+          sudo apt-get clean || true
+          sudo apt-get autoremove -y || true
+
+          # 5. Clean journal logs (keep only last 3 days)
+          echo "📰 Cleaning journal logs..."
+          sudo journalctl --vacuum-time=3d || true
+
+          # 6. Remove old logs from application
+          echo "🗑️ Cleaning application logs..."
+          find /home/ec2-user/platform/logs -name "*.log" -mtime +7 -delete 2>/dev/null || true
+          find /home/ec2-user -name "*.log" -mtime +7 -delete 2>/dev/null || true
+
+          # 7. Clean pip cache
+          echo "🐍 Cleaning pip cache..."
+          rm -rf /home/ec2-user/.cache/pip || true
+          sudo rm -rf /root/.cache/pip || true
+
+          # 8. Clean npm cache
+          echo "📦 Cleaning npm cache..."
+          rm -rf /home/ec2-user/.npm || true
+
+          # 9. Clean temporary files
+          echo "🗑️ Cleaning temp files..."
+          sudo rm -rf /tmp/* || true
+          sudo rm -rf /var/tmp/* || true
+
+          # 10. Check disk usage after cleanup
+          echo "📊 Disk usage after cleanup:"
+          df -h
+
+          echo "✅ Cleanup complete!"
+          EOF
+
+          # Execute cleanup on EC2
+          ssh -o StrictHostKeyChecking=no -i /tmp/deploy_key ec2-user@$EC2_HOST 'bash -s' < /tmp/cleanup.sh
+
+          # Clean up
+          rm -f /tmp/deploy_key /tmp/cleanup.sh

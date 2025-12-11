@@ -1,0 +1,68 @@
+UNDERSTANDING THE CODEBASE GUIDE
+=================================
+Time Estimate: 2-3 hours
+
+START WITH ENTRY POINTS
+-----------------------
+# Find main handlers
+grep -r "router\|app\|main" --include="*.py" --include="*.ts" | head -20
+
+# Trace a single request
+grep -r "login" --include="*.py" | grep -E "post|get|endpoint"
+
+MAP SERVICE BOUNDARIES
+----------------------
+- Backend: Start at main.py → follow router imports → identify feature modules
+- Frontend: Start at pages/ → trace to components/ → find API calls
+- Runner: Look for WebSocket handlers → command executors → browser automation
+
+QUICK WIN STRATEGY
+------------------
+Pick ONE user flow (e.g., login) and trace it completely through all layers.
+This reveals patterns faster than reading docs.
+
+KEY QUESTIONS TO ANSWER
+-----------------------
+- Where does auth happen? (Usually middleware)
+- How do WebSockets connect frontend↔runner? (Look for ws:// or socket handlers)
+- What triggers Celery tasks? (Search for .delay() or .apply_async())
+- Where are the database models? (Usually models.py or schema files)
+- How are API endpoints structured? (REST vs GraphQL vs WebSocket)
+
+SERVICE ARCHITECTURE TO MAP
+---------------------------
+1. Backend Services:
+   - API Server (FastAPI)
+   - Task Queue (Celery)
+   - WebSocket Handlers
+   - Database Layer (SQLAlchemy)
+
+2. Frontend Services:
+   - Next.js Pages
+   - API Client Layer
+   - State Management
+   - WebSocket Connections
+
+3. Runner Services:
+   - Browser Automation (Puppeteer/Playwright)
+   - Command Handlers
+   - Result Streaming
+
+4. Infrastructure:
+   - Docker Containers
+   - AWS Services (ECS, S3, RDS)
+   - Redis (Cache & Pub/Sub)
+   - PostgreSQL (Main DB)
+
+CODEBASE COMPREHENSION CHECKLIST
+---------------------------------
+□ Identify all main entry points
+□ Map request flow for 3 critical features
+□ Document service dependencies
+□ Find configuration files (.env, config/)
+□ Locate error handling patterns
+□ Understand data models
+□ Map WebSocket communication flow
+□ Identify background job patterns
+□ Find deployment configurations
+□ Document external integrations

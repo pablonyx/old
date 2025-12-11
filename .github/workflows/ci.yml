@@ -1,0 +1,60 @@
+name: Validate Schema & Generate Types
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'shared/steps/**'
+      - 'backend/app/core/steps.py'
+      - 'runner/validator.js'
+      - 'scripts/gen-step-types.ts'
+      - 'scripts/validate-steps.js'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'shared/steps/**'
+      - 'backend/app/core/steps.py'
+      - 'runner/validator.js'
+      - 'scripts/gen-step-types.ts'
+      - 'scripts/validate-steps.js'
+
+jobs:
+  validate-and-generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          cache: 'pnpm'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+          run_install: false
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Validate step schemas
+        run: pnpm run validate:steps
+
+      - name: Generate TypeScript types
+        run: pnpm run generate:types
+
+      - name: Generate OpenAPI client
+        run: pnpm --filter frontend openapi:generate
+
+      - name: Verify clean tree
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "❌ Generated files changed. Please run 'pnpm run generate:all' and commit the changes."
+            git status
+            git diff
+            exit 1
+          else
+            echo "✅ Generated files are up to date."
+          fi

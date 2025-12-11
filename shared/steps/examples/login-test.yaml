@@ -1,0 +1,62 @@
+name: Login Test
+description: Verifies that a user can log in successfully
+rootUrl: https://example.com
+steps:
+  - id: step1
+    schema: "1.0.0"
+    type: NAVIGATE
+    description: Navigate to login page
+    url: https://example.com/login
+
+  - id: step2
+    schema: "1.0.0"
+    type: CLICK
+    description: Click username field
+    targetType: description
+    targetDescription: input[name='username']
+
+  - id: step3
+    schema: "1.0.0"
+    type: TYPE
+    description: Enter username
+    targetType: description
+    targetDescription: input[name='username']
+    value: testuser@example.com
+
+  - id: step4
+    schema: "1.0.0"
+    type: CLICK
+    description: Click password field
+    targetType: description
+    targetDescription: input[name='password']
+
+  - id: step5
+    schema: "1.0.0"
+    type: TYPE
+    description: Enter password
+    targetType: description
+    targetDescription: input[name='password']
+    value: "{{PASSWORD}}"
+
+  - id: step6
+    schema: "1.0.0"
+    type: CLICK
+    description: Click login button
+    targetType: description
+    targetDescription: button[type='submit']
+
+  - id: step7
+    schema: "1.0.0"
+    type: WAIT_FOR_URL
+    description: Wait for dashboard
+    matcherType: GLOB
+    pattern: "https://example.com/dashboard*"
+
+  - id: step8
+    schema: "1.0.0"
+    type: ELEMENT_CHECK
+    description: Verify welcome message
+    targetType: description
+    targetDescription: .welcome-message
+    assertionType: ELEMENT_TEXT
+    expectedValue: Welcome, testuser!

@@ -1,0 +1,14 @@
+# Build artifacts
+.next/
+out/
+build/
+
+# Generated files
+src/generated/**
+
+# Node modules
+node_modules/
+
+# Cache
+.eslintcache
+.cache/

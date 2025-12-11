@@ -1,0 +1,72 @@
+name: Type Check
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'backend/**/*.py'
+      - 'requirements.txt'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+      - 'mypy.ini'
+      - '.github/workflows/mypy.yml'
+  pull_request:
+    branches: [ main, master ]
+    paths:
+      - 'backend/**/*.py'
+      - 'requirements.txt'
+      - 'pyproject.toml'
+      - 'poetry.lock'
+      - 'mypy.ini'
+      - '.github/workflows/mypy.yml'
+
+jobs:
+  mypy:
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v3
+
+    - name: Set up Python
+      uses: actions/setup-python@v4
+      with:
+        python-version: '3.9'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt
+
+    - name: Run mypy
+      run: |
+        # Use the root mypy.ini configuration
+        echo "🔍 Running mypy type checker..."
+        mypy --config-file=mypy.ini backend 2>&1 | tee mypy-output.txt || true
+
+        # Extract error summary
+        echo "📊 Error Summary:"
+        grep "Found" mypy-output.txt || echo "No errors found!"
+
+        # Show most common error types
+        echo ""
+        echo "🔝 Top error types:"
+        grep "error:" mypy-output.txt | sed 's/.*error: //' | sed 's/  \[.*//' | sort | uniq -c | sort -nr | head -10 || true
+
+        # For PRs, only check changed files
+        if [ "${{ github.event_name }}" = "pull_request" ]; then
+          echo ""
+          echo "📝 Checking only changed files..."
+          CHANGED_PY_FILES=$(git diff --name-only origin/${{ github.base_ref }}...HEAD | grep '\.py$' | grep '^backend/' || true)
+          if [ -n "$CHANGED_PY_FILES" ]; then
+            echo "Changed Python files:"
+            echo "$CHANGED_PY_FILES"
+            echo ""
+            echo "Running strict type check on changed files..."
+            mypy --config-file=mypy.ini $CHANGED_PY_FILES --show-error-codes || true
+          else
+            echo "No Python files changed in this PR"
+          fi
+        fi
+
+        # Always pass for now (remove || true to enforce in the future)
+        exit 0

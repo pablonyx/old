@@ -1,0 +1,17 @@
+# Sample test steps for compiler parity testing
+- type: CLICK
+  description: Click the login button
+  targetDescription: "#login-btn"
+  pressEnter: false
+
+- type: TYPE
+  description: Enter username
+  targetDescription: "#username"
+  value: "testuser@example.com"
+  delay: 100
+  replaceContent: true
+  pressEnter: false
+
+- type: NAVIGATE
+  description: Go to dashboard
+  url: "https://example.com/dashboard"

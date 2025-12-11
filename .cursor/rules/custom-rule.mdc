@@ -1,0 +1,678 @@
+---
+description:
+globs:
+alwaysApply: true
+---
+
+## ────────────────────────────────────────
+
+## BACKEND  PLAYBOOK  (FastAPI  SQLAlchemy  Celery  OpenAPI 3.1)
+
+## ────────────────────────────────────────
+
+### 1  ·  Directory canon (relative to `backend/app/`)
+
+```
+app/
+├── core/                  # cross‑cutting "platform" code
+│   ├── config.py          # Pydantic  BaseSettings (env vars, DB_URL, Celery…)
+│   ├── db.py              # engine, SessionLocal, Base = declarative_base()
+│   ├── security.py        # JWT helpers, password hashing
+│   ├── logging.py         # structlog config
+│   └── __init__.py
+│
+├── api/
+│   └── v1/
+│       ├── __init__.py    # builds api_router, auto‑mounts each feature router
+│       └── middlewares.py # CORS, logging, rate‑limit (rarely edited)
+│
+├── features/              # <<< ONE folder per business domain
+│   ├── __init__.py        # auto‑imports <feature>.models so metadata is complete
+│   ├── users/             # models | schemas | crud | service | endpoints | tasks …
+│   ├── runs/
+│   ├── suites/
+│   └── …future feature
+│
+├── workers/               # Celery entry‑points only
+│   ├── worker.py          # `celery -A backend.app.workers.worker worker -l info`
+│   └── beat.py
+│
+├── main.py                # FastAPI factory, minimal wiring
+└── __init__.py
+```
+
+### 2  ·  Best‑practice file contents
+
+*(examples shown for `users/`; mirror for every feature)*
+
+| file           | responsibility                                     | advice                                                           |
+| -------------- | -------------------------------------------------- | ---------------------------------------------------------------- |
+| `models.py`    | SQLAlchemy tables **only for this feature**        | import `Base` from `app.core.db`; keep each file < 200 LOC       |
+| `schemas.py`   | Pydantic DTOs                                      | suffix names `*Create`, `*Update`, `*Out`; add `orm_mode = True` |
+| `crud.py`      | **no business rules**—just DB helpers              | only `Session` IO; no validation or logging                      |
+| `service.py`   | business logic orchestrating crud + other features | idempotent, log with structlog                                   |
+| `endpoints.py` | FastAPI router                                     | `router = APIRouter(prefix="/users", tags=["Users"])`            |
+| `tasks.py`     | Celery / RQ tasks **local to this feature**        | decorate with `@celery_app.task`                                 |
+| `tests/`       | Unit + router tests                                | aim for 1‑to‑1 coverage of public fns                            |
+
+### 3  ·  Automatic router discovery
+
+```python
+# app/api/v1/__init__.py
+from fastapi import APIRouter
+from importlib import import_module
+from pathlib import Path
+
+api_router = APIRouter()
+FEATURES_DIR = Path(__file__).resolve().parents[1] / "features"
+
+for pkg in FEATURES_DIR.iterdir():
+    ep = pkg / "endpoints.py"
+    if ep.exists():
+        mod = import_module(f"backend.app.features.{pkg.name}.endpoints")
+        api_router.include_router(mod.router)
+```
+
+```python
+# app/main.py
+from fastapi import FastAPI
+from .api.v1 import api_router
+
+app = FastAPI(title="Platform API", version="v1")
+app.include_router(api_router, prefix="/api/v1")
+```
+
+### 4  ·  Metadata import magic for Alembic / introspection
+
+```python
+# features/__init__.py
+"""Import <feature>.models so Base.metadata is populated."""
+from importlib import import_module
+from pathlib import Path
+
+HERE = Path(__file__).parent
+for pkg in (p for p in HERE.iterdir() if (p / "models.py").exists()):
+    import_module(f"{__name__}.{pkg.name}.models")  # noqa: F401
+```
+
+### 5  ·  Background tasks
+
+* Feature‑specific tasks live in `tasks.py` inside that feature.
+* Cross‑cutting tasks (DB vacuum, S3 cleanup) live in `features/maintenance/tasks.py`.
+
+```python
+# workers/worker.py
+from celery import Celery
+from backend.app.core.config import settings
+
+celery_app = Celery("platform")
+celery_app.config_from_object(settings, namespace="CELERY")
+celery_app.autodiscover_tasks(["backend.app.features"])
+```
+
+### 6  ·  **First‑class OpenAPI workflow**
+
+| Step                         | Command / file                                                                                                                                                                              | Notes                                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **A. Generate spec**         | `make openapi`                                                                                                                                                                              | Runs Uvicorn on a random free port, waits until healthy, then curls `/openapi.json` into `backend/docs/openapi.json`. |
+| **B. CI pin + diff**         | `openapi-generator-cli@^7.4.0` in `pyproject.toml` dev‑deps                                                                                                                                 | Pinning prevents template drift; use the npm binary if Docker isn't available.                                       |
+| **C. Breaking‑change guard** | `openapi-diff --fail-on-breaking docs/openapi.json docs/openapi_main.json`                                                                                                                  | Run against the last‑committed spec on `main`; pipeline fails on incompatible changes.                                |
+| **D. TS client generation**  | CI job (or `scripts/update-openapi.ts` in repo root):<br>`openapi-generator-cli generate -i backend/docs/openapi.json -g typescript-fetch -c openapi-config.yaml -o frontend/src/generated` | Config sets `withInterfaces`, `supportMultipart`, `modelPropertyNaming=original`, etc.                                |
+| **E. Commit policy**         | *Preferred*: **do not commit** `frontend/src/generated/**`; CI generates & packs it into Docker layers.<br>*If committed*: PR must pass `git diff --exit-code` after regeneration.          |                                                                                                                       |
+| **F. Pre‑commit**            | Husky hook runs `pnpm --filter frontend run openapi:generate` and blocks commit if dirty.                                                                                                   |                                                                                                                       |
+
+### 7  ·  Sample new feature walk‑through ("billing")
+
+1. `./scripts/create_feature.sh billing` scaffolds:
+
+   ```
+   features/billing/{models,schemas,crud,service,endpoints}.py
+   ```
+2. Implement:
+
+| File           | Minimal starter                                                                                                                                                                                                                                                                                                                                         |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `models.py`    | `python\nclass Invoice(Base):\n    __tablename__="invoices"\n    id = Column(Integer, primary_key=True)\n    organization_id = Column(Integer, ForeignKey("organizations.id"))\n    amount_cents = Column(Integer, nullable=False)\n    status = Column(String, default="pending")\n    created_at = Column(DateTime, default=datetime.utcnow)\n` |
+| `schemas.py`   | `python\nclass InvoiceCreate(BaseModel):\n    amount_cents: int\nclass InvoiceOut(InvoiceCreate):\n    id: int\n    status: str\n    class Config: orm_mode = True\n`                                                                                                                                                                                   |
+| `crud.py`      | `\ndef create(db: Session, org_id: int, data: InvoiceCreate):\n    obj = models.Invoice(**data.dict(), organization_id=org_id)\n    db.add(obj); db.commit(); db.refresh(obj); return obj\n`                                                                                                                                                            |
+| `service.py`   | `python\ndef issue_invoice(db: Session, org_id: int, payload: InvoiceCreate):\n    return crud.create(db, org_id, payload)\n`                                                                                                                                                                                                                           |
+| `endpoints.py` | `python\nrouter = APIRouter(prefix="/billing", tags=["Billing"])\n@router.post("/", response_model=schemas.InvoiceOut)\ndef create_invoice(...):\n    return service.issue_invoice(...)\n`                                                                                                                                                        |
+
+3. Add tests, run `pytest`, regenerate spec, commit.
+
+### 8  ·  Reference implementations
+
+* `features/runs/` – shows Celery orchestration + WebSocket events
+* `features/suites/endpoints.py` – advanced router patterns (pagination, filtering)
+* `core/security.py` – JWT helpers reusable across endpoints
+
+---
+
+## ────────────────────────────────────────
+
+## FRONTEND PLAYBOOK  (Next 13  TypeScript  TanStack Query  Zod  OpenAPI TS Client)
+
+## ────────────────────────────────────────
+
+### 1  ·  Directory canon (relative to `frontend/src/`)
+
+```
+src/
+├── app/                       # Next route tree; ONLY composes pages/layouts
+│   └── (routes)/
+├── shared/                    # cross‑feature code
+│   ├── api/                   # axios wrapper + generated client helpers
+│   ├── hooks/                 # React hooks reused by ≥2 features
+│   ├── models/                # Zod or globally reused generated interfaces
+│   ├── context/               # global providers (auth, theme…)
+│   └── ui/                    # design‑system components
+└── features/                  # mirrors backend domains
+    ├── runs/
+    ├── suites/
+    ├── billing/
+    │   ├── api/              # tiny wrappers around generated client
+    │   ├── models/           # Zod schemas + re‑exported types
+    │   ├── hooks/            # TanStack Query hooks
+    │   ├── context/
+    │   ├── components/
+    │   └── tests/
+    └── …future feature
+```
+
+### 2  ·  OpenAPI client wiring
+
+1. **Generator output** lives at `src/generated/**`.
+2. **Helper to build clients** (`shared/api/client.ts`):
+
+   ```ts
+   import { http } from "./http";
+   import { Configuration } from "@generated";
+
+   export const apiConfig = new Configuration({ basePath: http.defaults.baseURL });
+
+   export const makeClient = <T>(Ctor: new (...args: any[]) => T): T =>
+     new Ctor(apiConfig, undefined, http);
+   ```
+3. **Example feature wrapper**:
+
+   ```ts
+   // features/billing/api/index.ts
+   import { makeClient } from "@shared/api/client";
+   import { BillingApi, InvoiceCreate } from "@generated";
+
+   const billingApi = makeClient(BillingApi);
+
+   export const fetchInvoices = () => billingApi.listInvoices();
+   export const createInvoice = (body: InvoiceCreate) => billingApi.createInvoice(body);
+   ```
+
+### 3  ·  TanStack Query hooks (recommended)
+
+Instead of writing fetch wrappers manually, you may switch the generator to `openapi-typescript-codegen --client react-query` to emit hooks like:
+
+```ts
+const { data } = useListInvoices();
+```
+
+Until then, wrap manually:
+
+```ts
+export const useInvoices = () =>
+  useQuery({ queryKey: ["invoices"], queryFn: fetchInvoices });
+```
+
+### 4  ·  Form validation with Zod + generated types
+
+```ts
+import { InvoiceCreate } from "@generated";
+import { z } from "zod";
+
+export const InvoiceFormSchema = z.object({
+  amount_cents: z.number().min(1000),
+});
+export type InvoiceForm = z.infer<typeof InvoiceFormSchema>;
+
+// guarantee runtime → compile‑time agreement
+declare const _satisfies: InvoiceForm extends InvoiceCreate ? true : never;
+```
+
+### 5  ·  Scripts & CI
+
+| Purpose          | Command                                                                                                                                                                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local regenerate | `pnpm --filter frontend openapi:generate` (runs `tsx scripts/update-openapi.ts`)                                                                                                                                                                                                            |
+| CI pipeline      | `yaml\n- name: Generate spec\n  run: make openapi\n- name: Generate TS client\n  run: pnpm --filter frontend openapi:generate\n- name: Verify clean tree\n  run: git diff --exit-code\n- name: Type‑check + lint + test\n  run: pnpm install && pnpm lint && pnpm typecheck && pnpm test\n` |
+| Pre‑commit       | Husky hook: regenerate, run ESLint; blocks commit on changes.                                                                                                                                                                                                                               |
+
+### 6  ·  File‑size & hygiene rules
+
+* ≤ 300 logical LOC per file (`eslint‑plugin‑max‑lines`).
+* Ban deep imports from generator: ESLint `no-restricted-imports` → only allow `@generated`.
+* Ignore generated code in ESLint & Prettier: `.eslintignore` / `.prettierignore`.
+
+### 7  ·  Sample new feature walk‑through ("billing")
+
+1. `npx plop feature billing` scaffolds folders.
+2. Import generated types and implement API wrappers (as shown above).
+3. Add React Query hooks, UI components, page route.
+4. Write tests in `features/billing/tests/`.
+5. `pnpm openapi:generate`, run `lint`, `typecheck`, `test`, commit.
+
+### 8  ·  Reference code
+
+* `features/suites/api/` – mixing generated types with extra query params
+* `shared/ui/` – component cookbook
+* `features/runs/hooks/` – WebSocket + React Query pattern
+
+---
+
+## ────────────────────────────────────────
+
+## NEW‑FEATURE CHECKLIST  (Backend + Frontend)
+
+## ────────────────────────────────────────
+
+Before opening a PR, **every item must be YES** (or explained in the PR).
+
+### 1  ·  Naming & location
+
+* [ ] Folder created under `backend/app/features/<name>`
+* [ ] Folder created under `frontend/src/features/<name>`
+
+### 2  ·  Backend code
+
+* [ ] `models.py` defines tables, imports `Base`
+* [ ] `schemas.py` has `*Create`, `*Out`, `orm_mode=True`
+* [ ] `crud.py` only DB IO; **no** validation/logging
+* [ ] `service.py` contains business logic (or is empty)
+* [ ] `endpoints.py` exposes `router = APIRouter(prefix="/<name>")`
+* [ ] Feature tasks (if any) in `tasks.py`, decorated `@celery_app.task`
+* [ ] Unit + router tests in `tests/`
+* [ ] **Spec regenerated** `make openapi` and committed/validated
+
+### 3  ·  Frontend code
+
+* [ ] Generated client present under `src/generated/` (or regenerated in CI)
+* [ ] `features/<name>/api/index.ts` wraps generated client
+* [ ] No handwritten DTOs; import from `@generated`
+* [ ] Zod schemas only for forms/local validation
+* [ ] Hooks in `features/<name>/hooks` (or `shared/hooks` if reused)
+* [ ] UI components in `components/`
+* [ ] Route file in `app/<name>/page.tsx` contains **zero** business logic
+
+### 4  ·  Cross‑repo alignment
+
+* [ ] Endpoint paths match folder names (`/api/v1/<name>`)
+* [ ] New enums added to `static/enums.json` and consumed in frontend
+* [ ] WebSocket topics follow `/ws/<name>/…` with matching helpers
+
+### 5  ·  Hygiene & CI
+
+* [ ] No file exceeds 300 logical LOC
+* [ ] Added exports in `index.ts` / `__init__.py` barrels
+* [ ] All checks pass: Ruff · MyPy · ESLint · Prettier · Jest · Pytest
+* [ ] **git diff clean** after running OpenAPI generator
+* [ ] Changelog / PR description documents migrations or notable changes
+
+If any box is **NO**, fix it or justify why before merging.
+
+---
+
+## ────────────────────────────────────────
+
+## INFRASTRUCTURE ACCESS & MANAGEMENT
+
+## ────────────────────────────────────────
+
+### EC2 API Server Access
+- **SSH to EC2**: `ssh ec2-user@api.withkeystone.com`
+- **API Container Name**: `keystone-api`
+- **Platform Directory on EC2**: `/home/ec2-user/platform`
+- **Environment File**: `/home/ec2-user/platform/.env.production`
+
+### Redis Access
+- **Redis Host**: `keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com`
+- **Redis Port**: `6379`
+- **Access from EC2**:
+  ```bash
+  ssh ec2-user@api.withkeystone.com "docker exec keystone-api redis-cli -h keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com"
+  ```
+- **Key Redis Keys**:
+  - `warm_pool:idle` - List of idle runners
+  - `warm_pool:in_use` - Set of in-use runners
+  - `runner:active_task_def` - Current ECS task definition for runners
+
+### Common Docker Operations on EC2
+```bash
+# View API logs
+ssh ec2-user@api.withkeystone.com "docker logs keystone-api --tail 50"
+
+# Restart API
+ssh ec2-user@api.withkeystone.com "docker restart keystone-api"
+
+# Execute commands in API container
+ssh ec2-user@api.withkeystone.com "docker exec keystone-api <command>"
+
+# Copy files into running container
+scp local-file ec2-user@api.withkeystone.com:/tmp/
+ssh ec2-user@api.withkeystone.com "docker cp /tmp/file keystone-api:/app/path/to/file"
+```
+
+### AWS ECS Runner Management
+- **Cluster**: `keystone-cluster`
+- **Region**: `us-west-1`
+- **Task Definition**: `test-runner`
+- **ECR Registry**: `157466816238.dkr.ecr.us-west-1.amazonaws.com`
+- **Log Group**: `/ecs/test-runner`
+
+### Key AWS Commands
+```bash
+# View runner logs
+aws logs tail /ecs/test-runner --region us-west-1 --since 10m
+
+# List running tasks
+aws ecs list-tasks --cluster keystone-cluster --region us-west-1
+
+# Stop all runner tasks
+aws ecs list-tasks --cluster keystone-cluster --region us-west-1 --output json | \
+  jq -r '.taskArns[]' | while read task; do \
+  aws ecs stop-task --cluster keystone-cluster --task "$task" --region us-west-1; done
+
+# Check task definition
+aws ecs describe-task-definition --task-definition test-runner --region us-west-1
+
+# Login to ECR
+aws ecr get-login-password --region us-west-1 | \
+  docker login --username AWS --password-stdin 157466816238.dkr.ecr.us-west-1.amazonaws.com
+```
+
+### Warm Pool Management
+```bash
+# Check pool status via Makefile
+make runner-pool-status
+
+# Manual pool refresh (requires API endpoint)
+curl -X POST https://api.withkeystone.com/api/v1/worker/pool/refresh
+
+# Clear pool via Redis
+ssh ec2-user@api.withkeystone.com "docker exec keystone-api python3 -c \"
+import redis
+r = redis.Redis(host='keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com', port=6379, decode_responses=True)
+r.delete('warm_pool:idle', 'warm_pool:in_use')
+print('Cleared warm pool')
+\""
+
+# Update active task definition
+ssh ec2-user@api.withkeystone.com "docker exec keystone-api python3 -c \"
+import redis
+r = redis.Redis(host='keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com', port=6379, decode_responses=True)
+r.set('runner:active_task_def', 'test-runner:18')
+print('Updated active task definition')
+\""
+```
+
+### Architecture Notes
+- **ECS Runtime**: ARM64 on Fargate
+- **GitHub Actions Runners**: AMD64 (requires QEMU for ARM64 cross-compilation)
+- **Required for ARM64 builds**:
+  - QEMU setup in CI: `uses: docker/setup-qemu-action@v3`
+  - `--provenance=false` flag for buildx
+  - `--platform linux/arm64` explicitly set
+
+  - Create dedicated builder: `docker buildx create --name runner-builder --use --platform linux/arm64`
+
+### Debugging Commands
+```bash
+# Recent runner errors
+make runner-logs-error
+
+# Check runner health
+make runner-health
+
+# Live tail runner logs from EC2
+ssh -t ec2-user@api.withkeystone.com "aws logs tail /ecs/test-runner --region us-west-1 --follow"
+
+# Find runner by session ID
+make runner-find SESSION=<session-id>
+
+# Runner task definition info
+make runner-task-def
+```
+
+### Environment Variables on API Server
+- `CLUSTER`: ECS cluster name
+- `RUNNER_TASK_DEF`: Default task definition
+- `API_PUBLIC_HOST`: Public hostname for WebSocket connections
+- `RUNNER_AUTH_ENABLED`: Runner authentication flag
+- `RUNNER_API_KEY`: API key for runner authentication
+- `S3_BUCKET`: S3 bucket for runner artifacts
+- `AWS_REGION`: AWS region for services
+
+### Hot-patching Running Containers
+When you need to apply a code fix without rebuilding:
+1. Copy file to EC2: `scp local-file ec2-user@api.withkeystone.com:/tmp/`
+2. Copy into container: `ssh ec2-user@api.withkeystone.com "docker cp /tmp/file keystone-api:/app/path/"`
+3. Restart container: `ssh ec2-user@api.withkeystone.com "docker restart keystone-api"`
+
+This approach is useful for emergency fixes but should be followed by proper deployment.
+
+### Manual Docker Build & Push for Runners
+```bash
+# Create ARM64 builder
+docker buildx create --use --name arm64-builder --platform linux/arm64
+
+# Build and push ARM64 image
+docker buildx build \
+  --platform linux/arm64 \
+  --provenance=false \
+  -t 157466816238.dkr.ecr.us-west-1.amazonaws.com/test-runner:latest \
+  -f runner/Dockerfile \
+  --push .
+
+# Register new task definition
+aws ecs register-task-definition \
+  --family test-runner \
+  --task-role-arn arn:aws:iam::157466816238:role/ecsTaskExecutionRole \
+  --execution-role-arn arn:aws:iam::157466816238:role/ecsTaskExecutionRole \
+  --network-mode awsvpc \
+  --requires-compatibilities FARGATE \
+  --cpu "2048" \
+  --memory "4096" \
+  --runtime-platform '{"cpuArchitecture":"ARM64","operatingSystemFamily":"LINUX"}' \
+  --container-definitions '[...]' \
+  --region us-west-1
+```
+
+---
+
+## ────────────────────────────────────────
+
+## WEBSOCKET ARCHITECTURE & DEBUGGING
+
+## ────────────────────────────────────────
+
+### WebSocket Channels
+- **Control Channel**: `/api/v1/ws/control/{session_id}` - Used by warm pool runners for persistent connections
+- **Steps Channel**: `/api/v1/ws/steps/{session_id}` - Used for test execution command flow
+- **Key Pattern**: Warm pool runners connect via control channel, receive commands through forwarding
+
+### Session ID Patterns
+- **Warm Pool Sessions**: Prefixed with `warm-` (e.g., `warm-322b034f`)
+- **Test Run Sessions**: Use actual run IDs for artifact uploads and result tracking
+- **Critical**: Runner must receive `SESSION_ID` message to use correct ID for artifacts
+
+### WebSocket Communication Flow
+```bash
+# Track WebSocket connections
+ssh ec2-user@api.withkeystone.com "docker logs keystone-api --tail 100" | grep -E "(WebSocket|control|steps)"
+
+# Check runner WebSocket status
+aws logs tail /ecs/test-runner --region us-west-1 --since 5m | grep -E "Control channel (connected|disconnected)"
+```
+
+---
+
+## ────────────────────────────────────────
+
+## SERVICE ARCHITECTURE & DEPENDENCIES
+
+## ────────────────────────────────────────
+
+### Container Separation
+- **API Container** (`keystone-api`): Can be hot-patched for emergencies
+- **Worker Containers**: Run as separate ECS tasks, require full deployment for changes
+- **Runner Containers**: Ephemeral ECS tasks from warm pool
+
+### Worker Service Management
+```bash
+# Force new deployment after code changes
+aws ecs update-service --cluster keystone-cluster --service celery-runs-worker --force-new-deployment --region us-west-1
+aws ecs update-service --cluster keystone-cluster --service celery-suite-runs-worker --force-new-deployment --region us-west-1
+
+# Scale workers (0 to stop, 2 for normal operation)
+aws ecs update-service --cluster keystone-cluster --service celery-runs-worker --desired-count 2 --region us-west-1
+```
+
+### Deployment Dependencies
+- **API Changes**: Hot-patch possible, restart container
+- **Worker Changes**: Require image rebuild and ECS deployment
+- **Runner Changes**: New task definition and pool refresh
+
+---
+
+## ────────────────────────────────────────
+
+## COMMON FAILURE PATTERNS & DEBUGGING
+
+## ────────────────────────────────────────
+
+### Test Execution States
+
+#### 1. Immediate Failure (Docker Connection Error)
+```bash
+# Check for Docker errors in workers
+aws logs tail /ecs/celery-workers --region us-west-1 --since 10m | grep -E "(docker.errors|DockerException)"
+```
+**Cause**: Workers trying to use Docker in ECS (no daemon available)
+**Fix**: Ensure `LOCAL_DEV=false` and workers use warm pool
+
+#### 2. Perpetual Running (WebSocket Mismatch)
+```bash
+# Check command flow
+aws logs tail /ecs/celery-workers --region us-west-1 --since 10m | grep -E "(Leased warm|WebSocket connected|All commands sent)"
+aws logs tail /ecs/test-runner --region us-west-1 --since 10m | grep -E "(Received command|command_status)"
+```
+**Cause**: Commands sent but events not flowing back
+**Fix**: Check WebSocket channel configuration
+
+#### 3. Queued Forever (No Workers)
+```bash
+make worker-status
+aws ecs describe-services --cluster keystone-cluster --services celery-runs-worker --region us-west-1 --query 'services[0].[runningCount,desiredCount]'
+```
+**Cause**: Workers scaled to 0 or crashed
+**Fix**: Scale workers back up
+
+### Warm Pool Issues
+```bash
+# Check for stale entries
+ssh ec2-user@api.withkeystone.com "docker exec keystone-api python3 -c \"
+import redis
+r = redis.Redis(host='keystone-redis.vpo9py.0001.usw1.cache.amazonaws.com', port=6379, decode_responses=True)
+print('Idle:', r.lrange('warm_pool:idle', 0, -1))
+print('In use:', r.smembers('warm_pool:in_use'))
+\""
+```
+
+---
+
+## ────────────────────────────────────────
+
+## LOG ANALYSIS PATTERNS
+
+## ────────────────────────────────────────
+
+### Effective Log Filtering
+```bash
+# Skip noise in runner logs
+... | grep -v "dbus" | grep -v "policy_logger" | grep -v "libEGL" | grep -v "vkCreateInstance"
+
+# Track test execution flow
+grep -E "(task started|ECS launcher|Leased warm|WebSocket connected|All commands sent|Event stream ended)"
+
+# Find specific test run
+grep -A5 -B5 "<run-id>"
+```
+
+### Cross-Service Log Correlation
+```bash
+# 1. Find when test was created
+ssh ec2-user@api.withkeystone.com "docker logs keystone-api --since 10m" | grep "POST.*runs"
+
+# 2. Track in worker logs
+aws logs tail /ecs/celery-workers --region us-west-1 --since 10m | grep "<run-id>"
+
+# 3. Check runner execution
+aws logs tail /ecs/test-runner --region us-west-1 --since 10m | grep "<session-id>"
+```
+
+---
+
+## ────────────────────────────────────────
+
+## EMERGENCY PROCEDURES
+
+## ────────────────────────────────────────
+
+### Clear Stuck Tests
+```bash
+# 1. Clear warm pool
+make runner-pool-clear
+
+# 2. Stop all runners
+aws ecs list-tasks --cluster keystone-cluster --region us-west-1 --family test-runner --query 'taskArns[]' --output json | \
+  jq -r '.[]' | while read task; do \
+  aws ecs stop-task --cluster keystone-cluster --task "$task" --region us-west-1; done
+
+# 3. Restart API to reinitialize
+ssh ec2-user@api.withkeystone.com "docker restart keystone-api"
+
+# 4. Wait and verify
+sleep 30 && make runner-pool-status
+```
+
+### Worker Recovery
+```bash
+# Stop processing (scale to 0)
+aws ecs update-service --cluster keystone-cluster --service celery-runs-worker --desired-count 0 --region us-west-1
+
+# Fix issues, then resume
+aws ecs update-service --cluster keystone-cluster --service celery-runs-worker --desired-count 2 --region us-west-1
+```
+
+---
+
+## ────────────────────────────────────────
+
+## ARCHITECTURE GOTCHAS
+
+## ────────────────────────────────────────
+
+### Execution Path Determination
+- **Key File**: `backend/app/tasks/run_executor.py`
+- **LOCAL_DEV=true**: Uses `runner.launcher` (Docker SDK)
+- **LOCAL_DEV=false**: Should use warm pool via WebSocket
+- **Common Issue**: Workers in ECS still trying Docker path
+
+### Environment Variable Consistency
+- **API & Workers**: Must have matching `LOCAL_DEV` setting
+- **Runners**: Don't use `LOCAL_DEV`, connect via WebSocket
+- **Redis**: Shared state between API and workers
+
+### Deployment Considerations
+| Component | Hot-patch Possible | Deployment Method |
+|-----------|-------------------|------------------|
+| API | Yes | Docker restart |
+| Workers | No | ECS service update |
+| Runners | No | Task definition update |
+| Frontend | N/A | Auto-deployed by Vercel |

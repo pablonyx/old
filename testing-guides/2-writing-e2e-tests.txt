@@ -1,0 +1,114 @@
+WRITING EFFECTIVE E2E TESTS GUIDE
+==================================
+Time Per Test: 30-45 minutes
+
+TEST STRUCTURE PATTERN
+----------------------
+test('user can X', async () => {
+  // ARRANGE: Setup state (login, navigate)
+  await login(testUser);
+
+  // ACT: Perform action (click, type)
+  await page.click('[data-testid="create-btn"]');
+
+  // ASSERT: Verify outcome (visible, exists, contains)
+  await expect(page).toHaveURL(/\/project\//);
+
+  // CLEANUP: Reset for next test
+  await deleteTestProject();
+});
+
+SELECTOR STRATEGY (PRIORITY ORDER)
+-----------------------------------
+1. data-testid - Most stable, add these to codebase
+2. aria-label - Good for accessibility
+3. Text content - User-centric but fragile
+4. CSS classes - Last resort, changes frequently
+
+SPEED OPTIMIZATION TRICKS
+-------------------------
+- Parallel Actions: Promise.all([click(), waitForResponse()])
+- Smart Waits: waitForSelector > waitForTimeout
+- Reuse Sessions: Login once, share cookies across tests
+- Mock Heavy Calls: Intercept /api/ai/* endpoints
+- Headless Mode: Run without UI for 2x speed
+- Disable Images: page.setRequestInterception for assets
+
+DEBUGGING FAILED TESTS
+----------------------
+// Add these when stuck
+await page.screenshot({ path: 'debug.png' });
+console.log(await page.content()); // Full HTML
+await page.pause(); // Interactive debug
+console.log(await page.url()); // Current location
+await page.evaluate(() => localStorage); // Check storage
+
+COMMON PATTERNS FOR WEB APPS
+-----------------------------
+// Login Flow
+async function login(email, password) {
+  await page.goto('/login');
+  await page.fill('[name="email"]', email);
+  await page.fill('[name="password"]', password);
+  await page.click('[type="submit"]');
+  await page.waitForURL('/dashboard');
+}
+
+// Wait for API Response
+await Promise.all([
+  page.waitForResponse(resp => resp.url().includes('/api/project')),
+  page.click('#create-project')
+]);
+
+// Handle Popups/Modals
+await page.waitForSelector('.modal', { state: 'visible' });
+await page.click('.modal [data-testid="confirm"]');
+await page.waitForSelector('.modal', { state: 'hidden' });
+
+// File Upload
+await page.setInputFiles('input[type="file"]', './test-file.png');
+
+// Viewport Testing
+await page.setViewportSize({ width: 375, height: 667 }); // iPhone
+
+TEST DATA MANAGEMENT
+--------------------
+- Use unique identifiers: `test-${Date.now()}`
+- Create fixtures for reusable data
+- Clean up after each test
+- Use test accounts, not production
+- Mock external services when possible
+
+ASSERTION BEST PRACTICES
+------------------------
+// Good - Specific and clear
+await expect(page.locator('.error')).toContainText('Invalid email');
+
+// Bad - Too generic
+await expect(page).toContainText('Error');
+
+// Good - Wait for state change
+await page.waitForSelector('.spinner', { state: 'hidden' });
+
+// Bad - Arbitrary wait
+await page.waitForTimeout(3000);
+
+ERROR HANDLING
+--------------
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status !== 'passed') {
+    await page.screenshot({
+      path: `failures/${testInfo.title}-${Date.now()}.png`
+    });
+  }
+});
+
+ANTI-PATTERNS TO AVOID
+----------------------
+❌ Hard-coded waits (waitForTimeout)
+❌ Depending on test execution order
+❌ Testing implementation details
+❌ Overly complex selectors
+❌ Not cleaning up test data
+❌ Ignoring flaky tests
+❌ Testing external services directly

@@ -1,0 +1,271 @@
+CORE FUNCTIONALITY TEST CASES
+==============================
+Fast PR validation tests (<5 min total runtime)
+Use mocks, headless mode, small datasets
+
+TEST 1: basic login flow
+------------------------
+DESCRIPTION: Quick auth smoke test with mocked credentials
+PRIORITY: P1 - Critical
+RUNTIME: ~10s
+STEPS:
+1. Go to /login
+2. Enter test email/password
+3. Click "Log in"
+4. Verify redirect to homepage
+5. Verify user menu shows logged-in state
+ASSERTIONS:
+- URL contains /dashboard or /
+- User avatar/name visible
+- No error messages shown
+
+TEST 2: basic signup navigation
+-------------------------------
+DESCRIPTION: Ensure users can reach signup quickly
+PRIORITY: P3 - Nice to have
+RUNTIME: ~5s
+STEPS:
+1. Go to homepage
+2. Click signup link (desktop) or menu > login > signup (mobile)
+3. Verify on /signup page
+ASSERTIONS:
+- URL is /signup
+- Form fields present (email, password)
+- "Create account" button visible
+
+TEST 3: create simple project
+-----------------------------
+DESCRIPTION: Fast project creation without integrations
+PRIORITY: P1 - Critical
+RUNTIME: ~20s
+STEPS:
+1. Login
+2. Click chat input
+3. Type basic prompt: "Create a hello world page"
+4. Click send
+5. Verify project URL loads
+6. Verify preview shows content
+ASSERTIONS:
+- Project URL generated
+- Preview iframe loads
+- "Hello" text visible in preview
+
+TEST 4: edit existing project
+-----------------------------
+DESCRIPTION: Quick edit verification
+PRIORITY: P1 - Critical
+RUNTIME: ~15s
+STEPS:
+1. Login and open project
+2. Type: "Change text to goodbye world"
+3. Click send
+4. Verify preview updates
+ASSERTIONS:
+- Chat message sent successfully
+- Preview refreshes
+- New text visible
+
+TEST 5: mobile menu open/close
+------------------------------
+DESCRIPTION: Basic mobile navigation
+PRIORITY: P2 - Should have
+RUNTIME: ~5s
+STEPS:
+1. Emulate mobile viewport (375x667)
+2. Go to homepage
+3. Click menu button
+4. Verify menu opens
+5. Click close
+6. Verify menu closes
+ASSERTIONS:
+- Menu slides in from side
+- Navigation links visible
+- Menu closes completely
+
+TEST 6: load static pages
+-------------------------
+DESCRIPTION: Smoke test for key pages
+PRIORITY: P3 - Nice to have
+RUNTIME: ~10s
+STEPS:
+1. Go to /pricing
+2. Verify "Pricing" heading
+3. Go to /careers
+4. Verify main title
+ASSERTIONS:
+- Pages load without 404
+- Main content visible
+- No console errors
+
+TEST 7: open existing project
+-----------------------------
+DESCRIPTION: Dashboard to project navigation
+PRIORITY: P2 - Should have
+RUNTIME: ~10s
+STEPS:
+1. Login
+2. Click first project link
+3. Verify preview loads without errors
+ASSERTIONS:
+- Project page loads
+- Preview iframe present
+- Chat interface visible
+
+TEST 8: visual editor basics
+----------------------------
+DESCRIPTION: Quick visual edit on desktop
+PRIORITY: P2 - Should have
+RUNTIME: ~15s
+STEPS:
+1. Open project
+2. Enable visual editor
+3. Click element
+4. Change simple style (e.g., color)
+5. Save
+6. Verify change in preview
+ASSERTIONS:
+- Visual editor activates
+- Style panel appears
+- Change reflected in preview
+
+TEST 9: error dialog handling
+-----------------------------
+DESCRIPTION: Simulate and dismiss errors
+PRIORITY: P1 - Critical
+RUNTIME: ~5s
+STEPS:
+1. Force error state (mock)
+2. Verify dialog appears
+3. Click "Dismiss"
+4. Verify dialog closes
+ASSERTIONS:
+- Error dialog modal visible
+- Error message displayed
+- Dialog closes on dismiss
+
+TEST 10: cookie consent handling
+--------------------------------
+DESCRIPTION: Basic banner dismissal
+PRIORITY: P3 - Nice to have
+RUNTIME: ~5s
+STEPS:
+1. Load page with banner
+2. Click "Reject"
+3. Verify banner disappears
+ASSERTIONS:
+- Banner initially visible
+- Disappears after action
+- Choice persisted (cookie set)
+
+TEST 11: search community projects
+----------------------------------
+DESCRIPTION: Quick search smoke test
+PRIORITY: P2 - Should have
+RUNTIME: ~10s
+STEPS:
+1. Go to homepage
+2. Type in search bar
+3. Verify results appear
+4. Click first result
+5. Verify preview opens
+ASSERTIONS:
+- Search results populate
+- At least 1 result shown
+- Preview loads on click
+
+TEST 12: logout flow
+--------------------
+DESCRIPTION: Simple session end
+PRIORITY: P1 - Critical
+RUNTIME: ~5s
+STEPS:
+1. Login
+2. Click user menu > Sign out
+3. Verify redirect to /login
+ASSERTIONS:
+- Session cleared
+- Redirected to login
+- User menu not visible
+
+TEST 13: invite team member (mocked)
+------------------------------------
+DESCRIPTION: Basic invite UI flow
+PRIORITY: P2 - Should have
+RUNTIME: ~10s
+STEPS:
+1. Login as admin
+2. Go to workspace settings
+3. Click "Invite"
+4. Enter email
+5. Select role
+6. Click send (mock email)
+7. Verify success message
+ASSERTIONS:
+- Invite form submits
+- Success toast/message
+- Invite appears in list
+
+TEST 14: switch mobile views
+----------------------------
+DESCRIPTION: Mobile chat/preview toggle
+PRIORITY: P2 - Should have
+RUNTIME: ~5s
+STEPS:
+1. Emulate mobile
+2. Open project
+3. Switch to preview
+4. Verify iframe visible
+5. Switch to chat
+6. Verify input visible
+ASSERTIONS:
+- View toggle works
+- Only one view at a time
+- Smooth transition
+
+TEST 15: basic settings update
+------------------------------
+DESCRIPTION: Quick profile change
+PRIORITY: P3 - Nice to have
+RUNTIME: ~10s
+STEPS:
+1. Login
+2. Go to settings
+3. Update name
+4. Save
+5. Verify change reflected
+ASSERTIONS:
+- Form saves successfully
+- Name updated in UI
+- Persisted on refresh
+
+TEST 16: keyboard shortcuts
+---------------------------
+DESCRIPTION: Test common shortcuts
+PRIORITY: P3 - Nice to have
+RUNTIME: ~10s
+STEPS:
+1. Open project
+2. Press Cmd/Ctrl+K (command palette)
+3. Verify palette opens
+4. Press Escape
+5. Verify palette closes
+ASSERTIONS:
+- Shortcuts trigger actions
+- UI responds correctly
+- No conflicts/errors
+
+TEST CONFIGURATION
+------------------
+Config for core tests:
+{
+  "timeout": 30000,
+  "retries": 2,
+  "parallel": true,
+  "headless": true,
+  "viewport": { "width": 1280, "height": 720 },
+  "mocks": {
+    "api/ai": true,
+    "api/github": true,
+    "api/supabase": true
+  }
+}

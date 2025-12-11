@@ -1,0 +1,594 @@
+version: 2            # bump to invalidate all generated artefacts
+
+AI_NL:
+  meta:
+    title:       AI Natural Language
+    description: Execute complex objectives using AI
+    category:    action
+    icon:        lucide:sparkles
+
+  fields:
+    title:                {type: string,  label: Step Title, optional: true}
+    objective:            {type: string,  label: Natural Language Objective, ui: textarea}
+    mode:                 {type: "enum(ai,compiled)", label: Execution Mode, default: ai}
+    timeout:              {type: number,  label: Timeout (ms), default: 30000}
+    includeVisualContext: {type: boolean, label: Include Screenshots, default: true}
+    verifySuccess:        {type: boolean, label: Verify Objective Success, default: false}
+    successOnAllActions:  {type: boolean, label: Pass When All Actions Succeed, default: false}
+    lockSuccessPath:      {type: boolean, label: Lock Successful Path, default: false}
+    cachedSubsteps:       {type: array,   label: Cached Substeps, optional: true, ui: hidden}
+    cacheMetadata:        {type: object,  label: Cache Metadata, optional: true, ui: hidden}
+
+  compile:
+    - {type: ai_nl, objective: "$objective", mode: "$mode", timeout: "$timeout", includeVisualContext: "$includeVisualContext", verifySuccess: "$verifySuccess", successOnAllActions: "$successOnAllActions", lockSuccessPath: "$lockSuccessPath", cachedSubsteps: "$cachedSubsteps", cacheMetadata: "$cacheMetadata"}
+  runnerVerb: AI_NL
+
+CLICK:
+  meta:
+    title:       Click
+    description: Click on an element
+    category:    action
+    icon:        lucide:mouse-pointer
+
+  fields:
+    title:             {type: string,   label: Step Title, optional: true}
+    targetDescription: {type: string,   label: Element Selector, ui: selector, optional: true}
+    targetType:        {type: "enum(description,coordinates)", label: Target Type, default: description, optional: true}
+    x:                 {type: number,   label: X Coordinate, optional: true}
+    y:                 {type: number,   label: Y Coordinate, optional: true}
+    pressEnter:        {type: boolean,  label: Press Enter Afterwards, default: false}
+    selectorMode:      {type: string,   label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object,   label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean,  label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: click, selector: "$targetDescription", targetType: "$targetType", x: "$x", y: "$y", cache: "$cache"}
+    # - when: pressEnter
+    #   do: {type: keyboard, key: "Enter"}
+  runnerVerb: CLICK
+
+TYPE:
+  meta:
+    title:       Type
+    description: Type text into an input field
+    category:    action
+    icon:        lucide:type
+
+  fields:
+    title:             {type: string,  label: Step Title, optional: true}
+    targetDescription: {type: string,  label: Element Selector, ui: selector}
+    value:             {type: string,  label: Text to Type}
+    delay:             {type: number,  label: Delay (ms),         optional: true}
+    replaceContent:    {type: boolean, label: Replace Existing Content, optional: true}
+    pressEnter:        {type: boolean, label: Press Enter Afterwards,   default: false}
+    selectorMode:      {type: string,  label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object,  label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: type, selector: "$targetDescription", text: "$value", delay: "$delay",
+       replaceContent: "$replaceContent", pressEnter: "$pressEnter", cache: "$cache"}
+    # - when: pressEnter
+    #   do: {type: keyboard, key: "Enter"}
+  runnerVerb: TYPE
+
+NAVIGATE:
+  meta:
+    title:       Navigate
+    description: Navigate to a URL
+    category:    action
+    icon:        lucide:globe
+
+  fields:
+    title:       {type: string, label: Step Title, optional: true}
+    url:         {type: string, label: URL}
+
+  compile:
+    - {type: goto, url: "$url"}
+  runnerVerb: GOTO
+
+WAIT_FOR_URL:
+  meta:
+    title:       Wait for URL
+    description: Wait until URL matches a pattern
+    category:    wait
+    icon:        lucide:clock
+
+  fields:
+    title:       {type: string,  label: Step Title, optional: true}
+    pattern:     {type: string,  label: URL Pattern}
+    matcherType: {type: "enum(GLOB,REGEX)", label: Matcher Type, default: GLOB}
+    timeout:     {type: number,  label: Timeout (ms), default: 10000}
+
+  compile:
+    - {type: wait_for_url, pattern: "$pattern", matcherType: "$matcherType", timeout: "$timeout"}
+  runnerVerb: WAIT_FOR_URL
+
+WAIT:
+  meta:
+    title:       Wait
+    description: Wait for a specific period of time
+    category:    wait
+    icon:        lucide:timer
+
+  fields:
+    title:           {type: string,  label: Step Title, optional: true}
+    waitMode:        {type: "enum(fixed,ai,text)", label: Wait Mode, default: fixed}
+    fixedDuration:   {type: number,  label: Duration (ms), default: 1000, showWhen: {waitMode: fixed}}
+    maxTimeout:      {type: number,  label: Maximum Timeout (ms), default: 30000, showWhen: {waitMode: "ai,text"}}
+    condition:       {type: string,  label: Wait Condition, ui: textarea, showWhen: {waitMode: ai}}
+    # Text mode fields
+    targetText:      {type: string,  label: Text to Wait For, showWhen: {waitMode: text}}
+    caseSensitive:   {type: boolean, label: Case Sensitive, default: false, showWhen: {waitMode: text}}
+    partialMatch:    {type: boolean, label: Allow Partial Match, default: true, showWhen: {waitMode: text}}
+
+  compile:
+    - {type: wait, waitMode: "$waitMode", fixedDuration: "$fixedDuration", maxTimeout: "$maxTimeout", condition: "$condition", targetText: "$targetText", caseSensitive: "$caseSensitive", partialMatch: "$partialMatch"}
+  runnerVerb: WAIT
+
+ELEMENT_CHECK:
+  meta:
+    title:       Check element
+    description: Verify element properties
+    category:    assertion
+    icon:        lucide:check-circle
+
+  fields:
+    title:             {type: string, label: Step Title, optional: true}
+    targetDescription: {type: string, label: Element Selector, ui: selector}
+    assertionType:     {type: "enum(ELEMENT_TEXT,ELEMENT_ATTRIBUTE,ELEMENT_STATE,EXISTS)", label: Assertion Type}
+    expectedValue:     {type: string, label: Expected Value,     optional: true, showWhen: {assertionType: [ELEMENT_TEXT, ELEMENT_ATTRIBUTE]}}
+    attributeName:     {type: string, label: Attribute Name,    optional: true, showWhen: {assertionType: ELEMENT_ATTRIBUTE}}
+    elementState:      {type: "enum(visible,hidden,enabled,disabled,checked,unchecked,editable)", label: Element State, optional: true, showWhen: {assertionType: ELEMENT_STATE}}
+    selectorMode:      {type: string, label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object, label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: element_check, selector: "$targetDescription", assertionType: "$assertionType",
+       expectedValue: "$expectedValue", attributeName: "$attributeName", elementState: "$elementState", cache: "$cache"}
+  runnerVerb: ELEMENT_CHECK
+
+AI_ASSERTION:
+  meta:
+    title:       AI assertion
+    description: Use AI to verify page content
+    category:    assertion
+    icon:        lucide:zap
+
+  fields:
+    title:       {type: string,  label: Step Title, optional: true}
+    assertion:   {type: string,  label: Assertion, ui: textarea}
+
+  compile:
+    - {type: ai_assert, assertion: "$assertion"}
+  runnerVerb: AI_ASSERT
+
+PAGE_CHECK:
+  meta:
+    title:       Check page
+    description: Verify page content
+    category:    assertion
+    icon:        lucide:file-text
+
+  fields:
+    title:             {type: string,  label: Step Title, optional: true}
+    value:             {type: string,  label: Value}
+    caseSensitive:     {type: boolean, label: Case-sensitive, default: false}
+    useRegex:          {type: boolean, label: Use Regular Expression, default: false, optional: true}
+    searchVisibleOnly: {type: boolean, label: Search Visible Text Only, default: true, optional: true}
+
+  compile:
+    - {type: page_check, assertionType: "CONTENT", value: "$value", caseSensitive: "$caseSensitive", useRegex: "$useRegex", searchVisibleOnly: "$searchVisibleOnly"}
+  runnerVerb: PAGE_CHECK
+
+JS_ASSERT:
+  meta:
+    title:       JavaScript assertion
+    description: Run JavaScript and expect a truthy result
+    category:    assertion
+    icon:        lucide:code
+
+  fields:
+    title:       {type: string,  label: Step Title, optional: true}
+    description: {type: string,  label: Description}
+    code:        {type: string,  label: JavaScript Code, ui: textarea}
+    inBrowser:   {type: boolean, label: Run in Browser, default: true}
+
+  compile:
+    - {type: js_assert, code: "$code", inBrowser: "$inBrowser"}
+  runnerVerb: JS_ASSERT
+
+FILE_UPLOAD:
+  meta:
+    title:       Upload Files
+    description: Upload files to a file input element
+    category:    action
+    icon:        lucide:upload
+
+  fields:
+    title:             {type: string,   label: Step Title, optional: true}
+    targetDescription: {type: string,   label: File Input Element, ui: selector}
+    files:             {type: array,    label: Files to Upload, ui: file_library}
+    waitForProcessing: {type: boolean,  label: Wait for Upload to Complete, default: false}
+    selectorMode:      {type: string,   label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object,   label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean,  label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: file_upload, selector: "$targetDescription", files: "$files", waitForProcessing: "$waitForProcessing", cache: "$cache"}
+  runnerVerb: FILE_UPLOAD
+
+STEP_MODULE:
+  meta:
+    title:       Step Module
+    description: Reusable test module
+    category:    module
+    icon:        lucide:package
+
+  fields:
+    title:       {type: string, label: Module Title, optional: false}
+    moduleSlug:  {type: string, label: Module Test, ui: step_module}
+    parameters:  {type: object, label: Parameters, optional: true, ui: hidden}
+
+  # No compile section - step modules are expanded at runtime
+  runnerVerb: STEP_MODULE
+
+SCROLL:
+  meta:
+    title:       Scroll
+    description: Scroll the page or within an element
+    category:    action
+    icon:        lucide:arrow-down
+
+  fields:
+    title:             {type: string, label: Step Title, optional: true}
+    targetDescription: {type: string, label: Container Element (optional), ui: selector, optional: true, placeholder: "Leave empty to scroll the page"}
+    direction:         {type: "enum(down,up,left,right,top,bottom)", label: Direction, default: down}
+    scrollBy:          {type: "enum(pixels,viewport,end)", label: Scroll By, default: viewport}
+    amount:            {type: number, label: Amount (pixels), optional: true, default: 300, showWhen: {scrollBy: pixels}}
+    behavior:          {type: "enum(instant,smooth)", label: Behavior, default: instant}
+    waitAfter:         {type: number, label: Wait After Scroll (ms), optional: true, default: 100}
+    selectorMode:      {type: string, label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object, label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: scroll, selector: "$targetDescription", direction: "$direction", scrollBy: "$scrollBy", amount: "$amount", behavior: "$behavior", waitAfter: "$waitAfter", cache: "$cache"}
+  runnerVerb: SCROLL
+
+HOVER:
+  meta:
+    title:       Hover
+    description: Hover over an element
+    category:    action
+    icon:        lucide:mouse-pointer-2
+
+  fields:
+    title:             {type: string, label: Step Title, optional: true}
+    targetDescription: {type: string, label: Element Selector, ui: selector}
+    duration:          {type: number, label: Hover Duration (ms), optional: true, default: 0}
+    offsetX:           {type: number, label: X Offset (pixels), optional: true, default: 0, showWhen: {position: center}}
+    offsetY:           {type: number, label: Y Offset (pixels), optional: true, default: 0, showWhen: {position: center}}
+    position:          {type: "enum(center,topLeft,topRight,bottomLeft,bottomRight)", label: Hover Position, default: center}
+    selectorMode:      {type: string, label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object, label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: hover, selector: "$targetDescription", duration: "$duration", offsetX: "$offsetX", offsetY: "$offsetY", position: "$position", cache: "$cache"}
+  runnerVerb: HOVER
+
+SELECT:
+  meta:
+    title:       Select
+    description: Select an option from a native HTML select element
+    category:    action
+    icon:        lucide:chevron-down-square
+
+  fields:
+    title:             {type: string, label: Step Title, optional: true}
+    targetDescription: {type: string, label: Select Element, ui: selector}
+    selectionMethod:   {type: "enum(value,text,index)", label: Selection Method, default: value}
+    optionValue:       {type: string, label: Option Value, optional: true, showWhen: {selectionMethod: value}}
+    optionText:        {type: string, label: Option Text, optional: true, showWhen: {selectionMethod: text}}
+    optionIndex:       {type: number, label: Option Index, optional: true, showWhen: {selectionMethod: index}}
+    waitForChange:     {type: boolean, label: Wait for Change Event, default: true}
+    selectorMode:      {type: string, label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object, label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: select, selector: "$targetDescription", selectionMethod: "$selectionMethod", optionValue: "$optionValue", optionText: "$optionText", optionIndex: "$optionIndex", waitForChange: "$waitForChange", cache: "$cache"}
+  runnerVerb: SELECT
+
+FLEXIBLE_SELECT:
+  meta:
+    title:       Flexible Select
+    description: Select an option from any dropdown (native or custom)
+    category:    action
+    icon:        lucide:list-collapse
+
+  fields:
+    title:                {type: string, label: Step Title, optional: true}
+    targetDescription:    {type: string, label: Dropdown Trigger, ui: selector, description: "Button or element that opens the dropdown"}
+    optionSelector:       {type: string, label: Option to Select, description: "Text, value, or CSS selector for the option"}
+    selectionMethod:      {type: "enum(auto,text,value,selector,contains)", label: Selection Method, default: auto}
+    waitForOptions:       {type: boolean, label: Wait for Options, default: true}
+    optionContainerSelector: {type: string, label: Options Container (Advanced), optional: true, description: "CSS selector for dropdown options container"}
+    verifyClose:          {type: boolean, label: Verify Dropdown Closes, default: true}
+    selectorMode:         {type: string, label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:                {type: object, label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery:    {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: flexible_select, selector: "$targetDescription", optionSelector: "$optionSelector", selectionMethod: "$selectionMethod", waitForOptions: "$waitForOptions", optionContainerSelector: "$optionContainerSelector", verifyClose: "$verifyClose", cache: "$cache"}
+
+  runnerVerb: FLEXIBLE_SELECT
+
+COPY:
+  meta:
+    title:       Copy
+    description: Copy text content from an element or current selection
+    category:    action
+    icon:        lucide:copy
+
+  fields:
+    title:             {type: string, label: Step Title, optional: true}
+    targetDescription: {type: string, label: Element to Copy From, ui: selector, optional: true, showWhen: {copyMethod: element}}
+    copyMethod:        {type: "enum(element,selection,all)", label: Copy Method, default: element}
+    storeAs:          {type: string, label: Store Result As (Variable Name), optional: true}
+    selectorMode:      {type: string, label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object, label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: copy, selector: "$targetDescription", method: "$copyMethod", storeAs: "$storeAs", cache: "$cache"}
+  runnerVerb: COPY
+
+PASTE:
+  meta:
+    title:       Paste
+    description: Paste text from clipboard into an input field
+    category:    action
+    icon:        lucide:clipboard-paste
+
+  fields:
+    title:             {type: string, label: Step Title, optional: true}
+    targetDescription: {type: string, label: Target Element, ui: selector}
+    pasteMethod:       {type: "enum(keyboard,direct,replace)", label: Paste Method, default: keyboard}
+    clearFirst:        {type: boolean, label: Clear Field First, default: false}
+    fromVariable:      {type: string, label: Paste From Variable (Optional), optional: true}
+    selectorMode:      {type: string, label: Selector Mode, default: "direct", optional: true, ui: hidden}
+    cache:             {type: object, label: Element Cache, optional: true, ui: hidden}
+    disableAiRecovery: {type: boolean, label: Disable AI Recovery, default: false, optional: true}
+
+  compile:
+    - {type: paste, selector: "$targetDescription", method: "$pasteMethod", clearFirst: "$clearFirst", fromVariable: "$fromVariable", cache: "$cache"}
+  runnerVerb: PASTE
+
+COPY_TO_CLIPBOARD:
+  meta:
+    title:       Copy to Clipboard
+    description: Copy text or variable value to clipboard
+    category:    action
+    icon:        lucide:clipboard-copy
+
+  fields:
+    title:         {type: string, label: Step Title, optional: true}
+    inputMethod:   {type: "enum(text,variable,template)", label: Input Method, default: text}
+    text:          {type: string, label: Text to Copy, optional: true, showWhen: {inputMethod: text}}
+    fromVariable:  {type: string, label: Copy From Variable, optional: true, showWhen: {inputMethod: variable}}
+    template:      {type: string, label: "Template", optional: true, showWhen: {inputMethod: template}}
+
+  compile:
+    - {type: copyToClipboard, text: "$text", fromVariable: "$fromVariable", template: "$template"}
+  runnerVerb: COPY_TO_CLIPBOARD
+
+SIMULATE_MICROPHONE:
+  meta:
+    title:       Simulate Microphone
+    description: Simulate microphone input with an audio file
+    category:    action
+    icon:        lucide:mic
+
+  fields:
+    title:     {type: string, label: Step Title, optional: true}
+    action:    {type: "enum(start,stop)", label: Action, default: start}
+    audioUrl:  {type: string, label: Audio File URL, ui: file-upload, optional: true, showWhen: {action: start}}
+    loop:      {type: boolean, label: Loop Audio, default: false, showWhen: {action: start}}
+    volume:    {type: number, label: Volume (0-1), default: 1.0, showWhen: {action: start}}
+
+  compile:
+    - {type: simulate_microphone, action: "$action", audioUrl: "$audioUrl", loop: "$loop", volume: "$volume"}
+  runnerVerb: SIMULATE_MICROPHONE
+
+STORE:
+  meta:
+    title:       Store Variable
+    description: Extract data from page and store in a variable
+    category:    action
+    icon:        lucide:database
+
+  fields:
+    title:           {type: string, label: Step Title, optional: true}
+    variableName:    {type: string, label: Variable Name, ui: variable-dropdown}
+    extractionMethod: {type: "enum(javascript,ai)", label: Extraction Method, default: javascript}
+    javascriptCode:  {type: string, label: JavaScript Code, ui: textarea, optional: true, showWhen: {extractionMethod: javascript}}
+    aiPrompt:        {type: string, label: AI Prompt, ui: textarea, optional: true, showWhen: {extractionMethod: ai}}
+    transformation:  {type: "enum(none,uppercase,lowercase,number,trim)", label: Transform Value, default: none, optional: true}
+    fallbackValue:   {type: string, label: Fallback Value (if extraction fails), optional: true}
+
+  compile:
+    - {type: store, variableName: "$variableName", extractionMethod: "$extractionMethod",
+       javascriptCode: "$javascriptCode", aiPrompt: "$aiPrompt", transformation: "$transformation",
+       fallbackValue: "$fallbackValue"}
+  runnerVerb: STORE
+
+RELOAD:
+  meta:
+    title:       Reload Page
+    description: Reload the current page
+    category:    action
+    icon:        lucide:refresh-cw
+
+  fields:
+    title:         {type: string, label: Step Title, optional: true}
+    hardReload:    {type: boolean, label: Hard Reload (bypass cache), default: false}
+    waitUntil:     {type: "enum(load,domcontentloaded,networkidle0,networkidle2)", label: Wait Until, default: domcontentloaded}
+    timeout:       {type: number, label: Timeout (ms), default: 30000}
+
+  compile:
+    - {type: reload, hardReload: "$hardReload", waitUntil: "$waitUntil", timeout: "$timeout"}
+  runnerVerb: RELOAD
+
+BROWSER_BACK:
+  meta:
+    title:       Go Back
+    description: Navigate to the previous page in browser history
+    category:    action
+    icon:        lucide:arrow-left
+
+  fields:
+    title:    {type: string, label: Step Title, optional: true}
+    timeout:  {type: number, label: Timeout (ms), default: 10000}
+
+  compile:
+    - {type: browser_back, timeout: "$timeout"}
+  runnerVerb: BROWSER_BACK
+
+BROWSER_FORWARD:
+  meta:
+    title:       Go Forward
+    description: Navigate to the next page in browser history
+    category:    action
+    icon:        lucide:arrow-right
+
+  fields:
+    title:    {type: string, label: Step Title, optional: true}
+    timeout:  {type: number, label: Timeout (ms), default: 10000}
+
+  compile:
+    - {type: browser_forward, timeout: "$timeout"}
+  runnerVerb: BROWSER_FORWARD
+
+GET_PAGE_TEXT:
+  meta:
+    title:       Get Page Text
+    description: Extract structured text content from the current page
+    category:    extraction
+    icon:        lucide:file-text
+
+  fields:
+    title:             {type: string, label: Step Title, optional: true}
+    includeHeadings:   {type: boolean, label: Include Heading Structure, default: true}
+    includeLinks:      {type: boolean, label: Include Link Text, default: true}
+    includeAltText:    {type: boolean, label: Include Image Alt Text, default: false}
+    maxLength:         {type: number, label: Max Text Length (0 = unlimited), default: 0, optional: true}
+    selector:          {type: string, label: Container Selector (optional), optional: true, ui: selector, placeholder: "Leave empty to get entire page"}
+    storeAs:           {type: string, label: Store Result As (Variable Name), optional: true}
+
+  compile:
+    - {type: get_page_text, includeHeadings: "$includeHeadings", includeLinks: "$includeLinks",
+       includeAltText: "$includeAltText", maxLength: "$maxLength", selector: "$selector", storeAs: "$storeAs"}
+  runnerVerb: GET_PAGE_TEXT
+
+EMAIL_CREATE_INBOX:
+  meta:
+    title:       Create Email Inbox
+    description: Create a test email inbox for receiving emails. Automatically generates a unique email address with a random suffix unless a custom email is provided.
+    category:    email
+    icon:        lucide:mail-plus
+
+  fields:
+    title:       {type: string, label: Step Title, optional: true}
+    inboxName:   {type: string, label: Inbox Name, placeholder: "signup-test", supportsVariables: true}
+    email:       {type: string, label: Custom Email Address (Optional), optional: true, placeholder: "user@example.com", supportsVariables: true, description: "If not provided, generates a unique email like: orgname123456+signup-test-a3f8b2@domain.com"}
+    storeAs:     {type: string, label: Store Email Address As, placeholder: "TEST_EMAIL", ui: variable-dropdown}
+
+  compile:
+    - {type: email_create_inbox, inboxName: "$inboxName", email: "$email", storeAs: "$storeAs"}
+  runnerVerb: EMAIL_CREATE_INBOX
+
+WAIT_FOR_EMAIL:
+  meta:
+    title:       Wait for Email
+    description: Wait for an email to arrive in a test inbox
+    category:    email
+    icon:        lucide:mail-check
+
+  fields:
+    title:       {type: string, label: Step Title, optional: true}
+    inbox:       {type: string, label: Email Address, supportsVariables: true}
+    timeout:     {type: number, label: Timeout (seconds), default: 60}
+    fromAddress: {type: string, label: From Address Contains, optional: true}
+    subject:     {type: string, label: Subject Contains, optional: true}
+    storeAs:     {type: string, label: Store Email As, optional: true}
+
+  compile:
+    - {type: wait_for_email, inbox: "$inbox", timeout: "$timeout",
+       from: "$fromAddress", subject: "$subject", storeAs: "$storeAs"}
+  runnerVerb: WAIT_FOR_EMAIL
+
+EMAIL_EXTRACT:
+  meta:
+    title:       Extract from Email
+    description: Extract data from a received email
+    category:    email
+    icon:        lucide:mail-search
+
+  fields:
+    title:         {type: string, label: Step Title, optional: true}
+    emailVariable: {type: string, label: Email Variable, supportsVariables: true}
+    extractType:   {type: "enum(code,link,subject,sender,custom)", label: Extract Type}
+    pattern:       {type: string, label: Custom Pattern (Regex), optional: true,
+                    showWhen: "extractType === 'custom'"}
+    linkText:      {type: string, label: Link Text Contains, optional: true,
+                    showWhen: "extractType === 'link'"}
+    storeAs:       {type: string, label: Store As Variable}
+
+  compile:
+    - {type: email_extract, emailVariable: "$emailVariable",
+       extractType: "$extractType", pattern: "$pattern",
+       linkText: "$linkText", storeAs: "$storeAs"}
+  runnerVerb: EMAIL_EXTRACT
+
+NL_AGENT_VERDICT:
+  meta:
+    title:       Natural Language Agent Verdict
+    description: Synthetic step for natural language test execution results
+    category:    internal
+    icon:        lucide:bot
+
+  fields:
+    title:       {type: string, label: Step Title, optional: true}
+    description: {type: string, label: Description, optional: true}
+    verdict:     {type: string, label: Verdict, optional: true}
+
+  # Synthetic step - just passes through
+  compile:
+    - {type: nl_agent_verdict, verdict: "$verdict", description: "$description"}
+  runnerVerb: NL_AGENT_VERDICT
+
+COOKIE:
+  meta:
+    title:       Cookie
+    description: Manage browser cookies
+    category:    action
+    icon:        lucide:cookie
+
+  fields:
+    title:         {type: string, label: Step Title, optional: true}
+    action:        {type: "enum(set,get,delete,clear)", label: Action, default: set}
+    name:          {type: string, label: Cookie Name, showWhen: {action: [set,get,delete]}}
+    value:         {type: string, label: Cookie Value, showWhen: {action: set}}
+    domain:        {type: string, label: Domain, optional: true, showWhen: {action: set}}
+    path:          {type: string, label: Path, default: "/", showWhen: {action: set}}
+    secure:        {type: boolean, label: Secure, default: false, showWhen: {action: set}}
+    httpOnly:      {type: boolean, label: HTTP Only, default: false, showWhen: {action: set}}
+    sameSite:      {type: "enum(Strict,Lax,None)", label: Same Site, default: Lax, showWhen: {action: set}}
+    storeVariable: {type: string, label: Variable Name, optional: true, showWhen: {action: get}}
+
+  compile:
+    - {type: cookie, action: "$action", name: "$name", value: "$value", domain: "$domain", path: "$path", secure: "$secure", httpOnly: "$httpOnly", sameSite: "$sameSite", storeVariable: "$storeVariable"}
+  runnerVerb: COOKIE

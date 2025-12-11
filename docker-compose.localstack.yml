@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  localstack:
+    image: localstack/localstack:latest
+    container_name: keystone-localstack
+    ports:
+      - "4566:4566"              # LocalStack Gateway
+      - "4510-4559:4510-4559"    # External services port range
+    environment:
+      - SERVICES=ecs,ec2,logs,sts,iam,s3
+      - DEBUG=1
+      - DATA_DIR=/tmp/localstack/data
+      - LAMBDA_EXECUTOR=docker
+      - DOCKER_HOST=unix:///var/run/docker.sock
+      - MAIN_DOCKER_NETWORK=bridge
+    volumes:
+      - "/var/run/docker.sock:/var/run/docker.sock"
+    networks:
+      - keystone-network
+
+  # Optional: LocalStack dashboard (Pro feature, but shows in Community)
+  # Uncomment if you want to use the dashboard
+  # localstack-dashboard:
+  #   image: localstack/localstack:latest
+  #   container_name: localstack-dashboard
+  #   ports:
+  #     - "8080:8080"
+  #   environment:
+  #     - LOCALSTACK_API_KEY=${LOCALSTACK_API_KEY}
+  #   depends_on:
+  #     - localstack
+
+networks:
+  keystone-network:
+    driver: bridge
+    name: keystone-network

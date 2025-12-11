@@ -1,0 +1,90 @@
+# Docker Compose configuration for Runner v2
+#
+# This can be used alongside the main docker-compose.yml for gradual migration
+#
+# Usage:
+#   docker-compose -f docker-compose.yml -f docker-compose.runner-v2.yml up -d
+#
+# To switch between v1 and v2:
+#   export RUNNER_VERSION=v2
+#   export RUNNER_IMAGE=myregistry.com/runner:v2
+
+version: '3.8'
+
+services:
+  # Override the runner service when using v2
+  runner:
+    image: ${RUNNER_IMAGE:-runner:v2}
+    build:
+      context: .
+      dockerfile: runner-v2/Dockerfile
+      args:
+        REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+    environment:
+      # Core settings
+      RUNNER_VERSION: v2
+      HEADLESS: "true"
+      WS_PORT: 9222
+      HTTP_PORT: 9223
+
+      # Redis configuration
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+
+      # Performance settings
+      FRAME_FPS: ${FRAME_FPS:-4}
+      ELEMENT_CACHE_MAX_KEYS: ${ELEMENT_CACHE_MAX_KEYS:-2000}
+      PERSIST_BROWSER: ${PERSIST_BROWSER:-false}
+
+      # Security settings
+      ALLOWED_HOSTNAMES: ${ALLOWED_HOSTNAMES:-}
+
+      # Studio mode (optional)
+      STUDIO_MODE: ${STUDIO_MODE:-false}
+
+      # Logging
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+
+    ports:
+      - "9222:9222"  # WebSocket
+      - "9223:9223"  # HTTP (optional)
+
+    volumes:
+      # Mount test files if needed
+      - ${TEST_FILES_DIR:-./tests}:/test-files:ro
+
+    depends_on:
+      - redis
+
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9223/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+    restart: unless-stopped
+
+    # Resource limits
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 2G
+        reservations:
+          cpus: '1'
+          memory: 1G
+
+  # Redis service (if not already defined)
+  redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  redis-data:

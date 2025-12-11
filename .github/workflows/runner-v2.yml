@@ -1,0 +1,74 @@
+name: Runner v2 CI
+
+on:
+  push:
+    paths:
+      - 'runner-v2/**'
+      - '.github/workflows/runner-v2.yml'
+  pull_request:
+    paths:
+      - 'runner-v2/**'
+      - '.github/workflows/runner-v2.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v2
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'pnpm'
+          cache-dependency-path: runner-v2/pnpm-lock.yaml
+
+      - name: Install dependencies
+        working-directory: runner-v2
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        working-directory: runner-v2
+        run: pnpm build
+
+      - name: Lint
+        working-directory: runner-v2
+        run: pnpm -r lint
+
+      - name: Type check
+        working-directory: runner-v2
+        run: pnpm -r typecheck
+
+      - name: Run tests with coverage
+        working-directory: runner-v2
+        env:
+          REDIS_URL: redis://localhost:6379
+          BACKEND_URL: http://localhost:8000
+        run: pnpm -r test -- --coverage
+
+      - name: Check coverage thresholds
+        working-directory: runner-v2
+        run: npx nyc check-coverage --lines 80 --functions 80
+
+      - name: Upload coverage reports
+        uses: codecov/codecov-action@v3
+        with:
+          directory: runner-v2/.nyc_output
+          flags: runner-v2
+          fail_ci_if_error: true

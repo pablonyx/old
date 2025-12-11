@@ -1,0 +1,56 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.4.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+      - id: check-merge-conflict
+      - id: detect-private-key
+      - id: check-ast
+      - id: check-json
+
+  - repo: https://github.com/psf/black
+    rev: 23.1.0
+    hooks:
+      - id: black
+        language_version: python3.9
+
+  - repo: https://github.com/charliermarsh/ruff-pre-commit
+    rev: v0.0.252
+    hooks:
+      - id: ruff
+        args: [--fix, --exit-non-zero-on-fix]
+
+  - repo: https://github.com/pre-commit/mirrors-mypy
+    rev: v1.0.1
+    hooks:
+      - id: mypy
+        additional_dependencies: [types-redis, types-requests, sqlalchemy-stubs]
+        files: ^backend/app/features/worker/.*\.py$
+        args: [--ignore-missing-imports]
+
+  # Custom local hooks
+  - repo: local
+    hooks:
+      - id: gen-commands
+        name: Generate commands from YAML spec
+        entry: pnpm gen:commands
+        language: system
+        pass_filenames: false
+        files: ^(spec/steps_spec\.yaml|scripts/gen_commands\.ts)$
+
+      - id: format-generated
+        name: Format generated Python code
+        entry: ruff format backend/generated/
+        language: system
+        pass_filenames: false
+        files: ^(spec/steps_spec\.yaml|scripts/gen_commands\.ts)$
+
+      - id: mypy-generated
+        name: Type check generated code with MyPy
+        entry: mypy backend/generated || true
+        language: system
+        pass_filenames: false
+        files: ^(spec/steps_spec\.yaml|scripts/gen_commands\.ts)$

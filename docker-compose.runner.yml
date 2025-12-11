@@ -1,0 +1,35 @@
+version: '3.8'
+
+services:
+  runner-v2:
+    build:
+      context: .
+      dockerfile: runner-v2/Dockerfile
+    environment:
+      - REDIS_URL=redis://redis:6379
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - WS_PORT=9222
+      - CONTROL_WS=${CONTROL_WS:-}
+      - RUN_ID=${RUN_ID:-local}
+      - DEBUG=${DEBUG:-false}
+      - HEADLESS=${HEADLESS:-true}
+      - VIEWPORT_WIDTH=${VIEWPORT_WIDTH:-1280}
+      - VIEWPORT_HEIGHT=${VIEWPORT_HEIGHT:-720}
+      - RECORD_VIDEO=${RECORD_VIDEO:-false}
+    ports:
+      - "9222:9222"
+    depends_on:
+      - redis
+    networks:
+      - runner-network
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    networks:
+      - runner-network
+
+networks:
+  runner-network:
+    driver: bridge

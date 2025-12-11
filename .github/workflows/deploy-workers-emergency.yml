@@ -1,0 +1,125 @@
+name: Deploy Workers (Emergency Fix)
+
+on:
+  workflow_dispatch:
+
+env:
+  AWS_REGION: us-west-1
+  ECR_REGISTRY: 157466816238.dkr.ecr.us-west-1.amazonaws.com
+
+jobs:
+  deploy-workers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Create Required Secrets
+        run: |
+          echo "📦 Creating required secrets in AWS Secrets Manager..."
+
+          # Create secrets if they don't exist
+          aws secretsmanager create-secret \
+            --name prod/keystone/database-url \
+            --secret-string "${{ secrets.DATABASE_URL_PROD }}" \
+            --region ${{ env.AWS_REGION }} || echo "Database URL secret already exists"
+
+          aws secretsmanager create-secret \
+            --name prod/keystone/redis-url \
+            --secret-string "${{ secrets.REDIS_URL_PROD }}" \
+            --region ${{ env.AWS_REGION }} || echo "Redis URL secret already exists"
+
+          aws secretsmanager create-secret \
+            --name prod/keystone/openai-api-key \
+            --secret-string "${{ secrets.OPENAI_API_KEY }}" \
+            --region ${{ env.AWS_REGION }} || echo "OpenAI API key secret already exists"
+
+          aws secretsmanager create-secret \
+            --name prod/keystone/anthropic-api-key \
+            --secret-string "${{ secrets.ANTHROPIC_API_KEY }}" \
+            --region ${{ env.AWS_REGION }} || echo "Anthropic API key secret already exists"
+
+      - name: Deploy Workers with Environment Variables
+        run: |
+          # For now, deploy with environment variables instead of secrets
+
+          # Stop any failing deployments
+          for service in celery-runs-worker celery-suite-runs-worker; do
+            aws ecs update-service \
+              --cluster keystone-cluster \
+              --service $service \
+              --desired-count 0 \
+              --region ${{ env.AWS_REGION }} || true
+          done
+
+          sleep 15
+
+          # Register simplified task definitions
+          for queue in runs suite_runs; do
+            FAMILY="celery-${queue//_/-}-worker"
+
+            cat > /tmp/${FAMILY}.json << EOF
+          {
+            "family": "${FAMILY}",
+            "taskRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+            "executionRoleArn": "arn:aws:iam::157466816238:role/ecsTaskExecutionRole",
+            "networkMode": "awsvpc",
+            "requiresCompatibilities": ["FARGATE"],
+            "cpu": "1024",
+            "memory": "2048",
+            "containerDefinitions": [{
+              "name": "celery-worker",
+              "image": "${{ env.ECR_REGISTRY }}/celery-worker:latest",
+              "essential": true,
+              "command": ["celery", "-A", "backend.app.workers.worker", "worker", "-Q", "${queue},maintenance", "-l", "info", "-c", "1"],
+              "environment": [
+                {"name": "S3_BUCKET", "value": "keystone-runs-dev"},
+                {"name": "PYTHONPATH", "value": "/app"},
+                {"name": "AWS_REGION", "value": "${{ env.AWS_REGION }}"},
+                {"name": "DATABASE_URL", "value": "${{ secrets.DATABASE_URL_PROD }}"},
+                {"name": "REDIS_URL", "value": "${{ secrets.REDIS_URL_PROD }}"},
+                {"name": "BACKEND_URL", "value": "https://api.withkeystone.com"},
+                {"name": "OPENAI_API_KEY", "value": "${{ secrets.OPENAI_API_KEY }}"},
+                {"name": "ANTHROPIC_API_KEY", "value": "${{ secrets.ANTHROPIC_API_KEY }}"},
+                {"name": "SENDGRID_API_KEY", "value": "${{ secrets.SENDGRID_API_KEY }}"},
+                {"name": "SENTRY_DSN", "value": "${{ secrets.SENTRY_DSN }}"},
+                {"name": "ENV", "value": "production"},
+                {"name": "ENVIRONMENT", "value": "production"},
+                {"name": "RELEASE_VERSION", "value": "${{ github.sha }}"},
+                {"name": "SENTRY_TRACES_SAMPLE_RATE", "value": "0.1"},
+                {"name": "SENTRY_PROFILES_SAMPLE_RATE", "value": "0.1"}
+              ],
+              "logConfiguration": {
+                "logDriver": "awslogs",
+                "options": {
+                  "awslogs-group": "/ecs/celery-workers",
+                  "awslogs-region": "${{ env.AWS_REGION }}",
+                  "awslogs-stream-prefix": "${queue}",
+                  "awslogs-create-group": "true"
+                }
+              }
+            }]
+          }
+          EOF
+
+            aws ecs register-task-definition --cli-input-json file:///tmp/${FAMILY}.json
+          done
+
+          # Start services
+          for service in celery-runs-worker celery-suite-runs-worker; do
+            aws ecs update-service \
+              --cluster keystone-cluster \
+              --service $service \
+              --task-definition $service \
+              --desired-count 1 \
+              --region ${{ env.AWS_REGION }}
+          done
+
+          echo "✅ Emergency deployment complete!"
+          echo "Monitor with: aws logs tail /ecs/celery-workers --follow --region us-west-1"

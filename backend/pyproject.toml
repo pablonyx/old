@@ -1,0 +1,39 @@
+[tool.mypy]
+python_version = "3.9"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+namespace_packages = true
+explicit_package_bases = true
+mypy_path = "."
+plugins = ["pydantic.mypy", "sqlalchemy.ext.mypy.plugin"]
+
+# Ignore missing imports for third-party libraries
+ignore_missing_imports = true
+follow_imports = "normal"
+
+# Show error codes to make it easier to suppress specific errors
+show_error_codes = true
+
+# Additional strict settings for the goal
+check_untyped_defs = true
+disallow_any_generics = true
+disallow_untyped_calls = true
+disallow_subclassing_any = false
+strict_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_no_return = true
+warn_unreachable = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+
+# Ignore import issues with our own modules temporarily
+[[tool.mypy.overrides]]
+module = "backend.app.core.*"
+ignore_errors = false

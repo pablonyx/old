@@ -1,0 +1,36 @@
+# Source files
+src/
+*.ts
+!dist/**/*.d.ts
+
+# Development files
+tsconfig.json
+.gitignore
+.eslintrc*
+.prettierrc*
+
+# Testing
+__tests__/
+*.test.*
+coverage/
+
+# Local dev
+node_modules/
+.env*
+.vscode/
+.idea/
+
+# Build artifacts
+*.map
+*.tsbuildinfo
+
+# Documentation that's not needed in npm package
+docs/
+*.md
+!README.md
+
+# Misc
+.DS_Store
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
